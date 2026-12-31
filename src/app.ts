@@ -1,0 +1,43 @@
+import express from 'express'
+import helmet from 'helmet'
+import cors from 'cors'
+import { rateLimit } from 'express-rate-limit'
+import { settings, production } from './config'
+import { api } from './routes'
+import { handleError, HttpError } from './middleware/http'
+export function makeApp() {
+  const app = express()
+  const allowed = (origin: string) =>
+    origin === settings.WEB_ORIGIN ||
+    (!production && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))
+  app.disable('x-powered-by')
+  app.use(helmet({ strictTransportSecurity: production ? undefined : false }))
+  app.use(cors({ origin: (origin, done) => done(null, !origin || allowed(origin)), credentials: true }))
+  app.use('/api', (req, res, next) => {
+    const origin = req.get('origin')
+    if (origin && !allowed(origin)) throw new HttpError(403, 'Origin not allowed.')
+    if (
+      !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      !['web', 'mobile'].includes(req.get('X-Aurel') || '')
+    )
+      throw new HttpError(403, 'Missing client header.')
+    res.set('Cache-Control', 'private, no-store')
+    next()
+  })
+  app.use(
+    '/api',
+    express.json({ limit: '1mb' }),
+    rateLimit({
+      windowMs: 60000,
+      limit: 1200,
+      legacyHeaders: false,
+      standardHeaders: true,
+      skip: (req) => req.method === 'GET' && req.path.startsWith('/media/'),
+    }),
+  )
+  app.get('/api/health', (_req, res) => res.json({ data: { ready: true } }))
+  app.use('/api', api)
+  app.use((_req, _res, next) => next(new HttpError(404, 'Endpoint not found')))
+  app.use(handleError)
+  return app
+}

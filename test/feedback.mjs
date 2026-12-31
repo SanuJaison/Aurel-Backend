@@ -1,0 +1,263 @@
+import { fixture } from './fixture.ts'
+import { chromium } from 'playwright-core'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { strict as assert } from 'node:assert'
+import { randomUUID } from 'node:crypto'
+import express from 'express'
+import { once } from 'node:events'
+if (!existsSync('../frontend/dist/index.html')) throw Error('Run npm run build in frontend first')
+const { app, stop } = await fixture()
+const host = express(),
+  dir = resolve('../frontend/dist')
+host.use(express.static(dir))
+host.use((req, res, next) =>
+  req.path.startsWith('/api/') ? app(req, res, next) : res.sendFile(resolve(dir, 'index.html')),
+)
+const server = host.listen(0, '127.0.0.1')
+await once(server, 'listening')
+const b = await chromium
+  .launch({
+    channel: 'chrome',
+    headless: true,
+    ignoreDefaultArgs: ['--hide-scrollbars'],
+    args: ['--disable-features=OverlayScrollbar', '--disable-blink-features=OverlayScrollbars'],
+  })
+  .catch(async (err) => {
+    server.close()
+    await stop()
+    throw err
+  })
+let page
+try {
+  page = await b.newPage({
+    viewport: { width: 1370, height: 870 },
+    colorScheme: 'dark',
+    reducedMotion: 'reduce',
+  })
+  const loc = (s) => page.locator(s)
+  const role = (n) => page.getByRole('button', { name: n, exact: true })
+  const click = (n) => role(n).first().click()
+  const input = (n) => page.getByLabel(n, { exact: true }).last()
+  const errors = []
+  const snap = async (n) => {
+    await page.waitForTimeout(350)
+    await page.screenshot({ path: resolve('.aurel/screenshots/' + n + '.png') })
+  }
+  const escape = async () => {
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(130)
+  }
+  const fromPage = async (path, method = 'GET', data) =>
+    page.evaluate(
+      async ({ path, method, data }) => {
+        const r = await fetch('/api/' + path, {
+          method,
+          headers: { 'Content-Type': 'application/json', 'X-Aurel': 'web' },
+          body: JSON.stringify(data),
+        })
+        if (!r.ok) throw Error('request failed ' + path + ' ' + r.status)
+        return (await r.json()).data
+      },
+      { path, method, data },
+    )
+  page.setDefaultTimeout(9000)
+  page.on('requestfailed', (r) => {
+    if (r.url().includes('127.0.0.1'))
+      console.log('Failed', r.url().split('/').slice(3, 5), r.failure()?.errorText)
+  })
+  page.on('pageerror', (e) => {
+    console.error(e.message)
+    errors.push(e.message)
+  })
+  page.on('response', (r) => {
+    if (r.status() >= 400 && r.status() !== 409)
+      console.log('HTTP', r.status(), r.url().split('/').slice(3, 5).join('/'))
+  })
+  const base = 'http://127.0.0.1:' + server.address().port
+  await page.goto(base)
+  await role('Create account').waitFor()
+  await snap('login')
+  await click('Create account')
+  await loc('input[name=name]').fill('Mira')
+  await loc('input[name=email]').fill('mira@example.test')
+  const initialPassword = randomUUID()
+  await loc('input[name=password]').fill(initialPassword)
+  await click('Create account')
+  await click('I saved my code')
+  await role('Add item').first().waitFor()
+
+  const saved = async () => (await fromPage('auth/me')).preferences
+  const dialogButton = (n) => loc('dialog[open]').last().getByRole('button', { name: n, exact: true })
+  const saveDesign = async () => {
+    await click('Save changes')
+    await dialogButton('Apply changes').click()
+    await loc('.savebar').waitFor({ state: 'detached' })
+  }
+  await click('Dashboard')
+  await loc('.mini-cats button').first().waitFor()
+  const layout = await page.evaluate(() => {
+    const box = document.querySelector('.dashboard')
+    const grid = document.querySelector('.mini-cats')
+    return {
+      complete: grid.closest('.panel').clientWidth >= box.clientWidth - 3,
+      allVisible: grid.scrollHeight <= grid.clientHeight + 1,
+      columns: grid.children[0].offsetTop === grid.children[1].offsetTop,
+    }
+  })
+  assert.deepEqual(layout, { complete: true, allVisible: true, columns: true })
+  await snap('dashboard-empty')
+  await click('Customize')
+  assert.equal(await role('Reset').isDisabled(), true)
+  await role('Reset').evaluate((button) => button.click())
+  assert.equal(await loc('dialog,.savebar').count(), 0)
+  assert.equal((await saved()).mode, 'system')
+  await click('Light')
+  await click('Rose')
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'dark')
+  assert.equal((await saved()).mode, 'system')
+  await click('Save changes')
+  await snap('confirm')
+  await dialogButton('Cancel').click()
+  assert.equal((await saved()).mode, 'system')
+  await click('Dashboard')
+  await dialogButton('Keep editing').click()
+  assert(page.url().endsWith('customize'))
+  await saveDesign()
+  assert.equal((await saved()).mode, 'light')
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+  assert.equal(await role('Reset').isEnabled(), true)
+  await snap('appearance-light')
+  await click('Appearance mode')
+  await dialogButton('System').click()
+  await dialogButton('Use in draft').click()
+  await saveDesign()
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await click('Iris')
+  await click('Reset')
+  await dialogButton('Cancel').click()
+  assert.equal((await saved()).dark.primary, '#ffa4bd')
+  await click('Reset')
+  await dialogButton('Reset customization').click()
+  await loc('.toast').getByText('Customization reset').waitFor()
+  assert.equal(await role('Reset').isDisabled(), true)
+  assert.equal(await loc('.savebar').count(), 0)
+  await click('Dashboard')
+  await loc('.dashboard').waitFor()
+  assert.equal(await loc('dialog,.previewing').count(), 0)
+  assert.deepEqual((await saved()).dark, {})
+  await click('Customize')
+  await click('Dark')
+  await click('System')
+  assert.equal(await role('Reset').isDisabled(), true)
+  assert.equal(await loc('.savebar').count(), 0)
+  await click('Iris')
+  await page.goBack()
+  await dialogButton('Discard').click()
+  await loc('.dashboard').waitFor()
+  console.log('Mode, themes, confirm, cancel, browser back and reset passed')
+  await click('Settings')
+  await click('Alerts, sounds and animations')
+  await role('Preview alert').waitFor()
+  const soundEvent = loc('.sound-events button').first()
+  await soundEvent.click()
+  assert.equal(await role('Reset').isEnabled(), true)
+  await soundEvent.click()
+  assert.equal(await role('Reset').isDisabled(), true)
+  assert.equal(await loc('.savebar').count(), 0)
+  await snap('feedback')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await snap('feedback-phone')
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1370, height: 870 })
+  await click('Position')
+  await page.getByRole('option', { name: 'Top right' }).click()
+  await click('Preview alert')
+  await loc('.toast[data-position="Top right"]').waitFor()
+  await click('Dismiss alert')
+  await click('Preview sound')
+  await click('Choose sound')
+  const wav = Buffer.alloc(8044)
+  wav.write('RIFF')
+  wav.writeUInt32LE(8036, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(8000, 24)
+  wav.writeUInt32LE(16000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(8000, 40)
+  await loc('dialog input[type=file]').setInputFiles({
+    name: 'notice.wav',
+    mimeType: 'audio/wav',
+    buffer: wav,
+  })
+  await page.getByText('notice.wav', { exact: false }).first().waitFor()
+  await click('Preview sound')
+  await click('Screen')
+  await page.getByRole('option', { name: '404 · Page not found' }).click()
+  await input('Title').fill('This page is missing')
+  await saveDesign()
+  const f = (await saved()).feedback
+  assert(f.clip && f.tone === 'Custom' && f.position === 'Top right')
+  await page.goto(base + '/unrecognized/path')
+  await page.getByText('This page is missing').waitFor()
+  await snap('404')
+  await click('Go home')
+  await role('Add item').first().waitFor()
+  await page.context().setOffline(true)
+  await loc('.connection-badge').click()
+  await loc('dialog .system-screen').waitFor()
+  await snap('offline')
+  await page.context().setOffline(false)
+  await loc('.connection-badge').waitFor({ state: 'hidden' })
+  await role('Add item').first().waitFor()
+  await click('Add item')
+  assert.equal(await loc('.sheet').evaluate((el) => getComputedStyle(el).scrollbarWidth), 'none')
+  await loc('input[placeholder="What do you want to do?"]').fill('Unfinished')
+  await escape()
+  await dialogButton('Cancel').click()
+  assert.equal(await loc('input[placeholder="What do you want to do?"]').inputValue(), 'Unfinished')
+  await escape()
+  await dialogButton('Discard changes').click()
+  await loc('dialog[open]').waitFor({ state: 'hidden' })
+  console.log('Alerts, sound upload, 404, offline, scrollbars and discard passed')
+  await click('Settings')
+  assert(await page.getByLabel('Email', { exact: true }).evaluate((el) => el.readOnly))
+  assert.equal(await page.getByLabel('Current password', { exact: true }).count(), 0)
+  const newPass = loc('input[aria-label="New password"]')
+  const confirmPass = loc('input[aria-label="Confirm new password"]')
+  await newPass.fill(initialPassword)
+  await confirmPass.fill(randomUUID())
+  await click('Change password')
+  await page.getByText('Passwords do not match.').waitFor()
+  await confirmPass.fill(initialPassword)
+  await click('Change password')
+  await dialogButton('Update password').click()
+  await page.getByText('New password cannot be the same as the current password.').waitFor()
+  const fresh = randomUUID()
+  await newPass.fill(fresh)
+  await confirmPass.fill(fresh)
+  await click('Change password')
+  await dialogButton('Update password').click()
+  await dialogButton('I saved my code').click()
+  assert.equal((await fromPage('auth/me')).email, 'mira@example.test')
+  await snap('security')
+  console.log('Locked email, mismatched passwords, reused password, and new password passed')
+  assert.equal(errors.length, 0)
+  console.log('All browser checks passed')
+} catch (e) {
+  console.error(String(e).slice(0, 700))
+  if (page) await page.screenshot({ path: resolve('.aurel/screenshots/failure.png') }).catch(() => {})
+  process.exitCode = 1
+} finally {
+  await b.close()
+  server.close()
+  await stop()
+}

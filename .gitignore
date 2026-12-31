@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-identity/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.aurel/
+*.tsbuildinfo
