@@ -112,9 +112,59 @@ try {
   await snap('empty')
   console.log('Registered user and entered workspace')
   await click('Add item')
-  await loc('input[placeholder="What do you want to do?"]').fill('Visit the Alps')
+  const itemTitle = loc('input[placeholder="What do you want to do?"]')
+  await itemTitle.fill('Visit the Alps')
+  await page.setViewportSize({ width: 360, height: 435 })
+  await page.waitForTimeout(450)
+  const visibleInput = async (field) => {
+    const inputRect = await field.boundingBox()
+    assert(
+      inputRect.y >= 0 && inputRect.y + inputRect.height <= page.viewportSize().height,
+      'Field outside keyboard viewport ' + JSON.stringify(inputRect),
+    )
+    assert(
+      await field.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return document.elementFromPoint(box.x + 10, box.y + box.height / 2) === el
+      }),
+      'Input obscured by modal controls',
+    )
+  }
+  await visibleInput(itemTitle)
+  await snap('web-keyboard-editor')
+  // Some mobile browsers pan the visual viewport without changing window.innerHeight.
+  await page.evaluate(() => {
+    const view = window.visualViewport
+    Object.defineProperties(view, {
+      height: { value: 290, configurable: true },
+      offsetTop: { value: 32, configurable: true },
+    })
+    view.dispatchEvent(new Event('resize'))
+  })
+  await page.waitForTimeout(350)
+  const editor = await loc('dialog[open] .sheet').last().boundingBox()
+  assert(
+    editor.y >= 32 && editor.y + editor.height <= 323,
+    'Editor covered by keyboard ' + JSON.stringify(editor),
+  )
+  await visibleInput(itemTitle)
+  await page.evaluate(() => {
+    const view = window.visualViewport
+    delete view.height
+    delete view.offsetTop
+    view.dispatchEvent(new Event('resize'))
+  })
+  await page.waitForTimeout(270)
   await click('Status')
+  await loc('.popup input').fill('Plann')
+  await page.waitForTimeout(350)
+  await visibleInput(loc('.popup input'))
   await page.getByRole('option', { name: 'Planned' }).click()
+  await page.setViewportSize({ width: 1370, height: 870 })
+  await page.waitForTimeout(300)
+  await click('Cover 5')
+  await page.waitForFunction(() => document.querySelector('.picks .photo-4 img')?.naturalWidth > 0)
+  console.log('Short item modal, keyboard input, dropdown and WebP cover passed')
   await click('Target date')
   await snap('calendar')
   await escape()
@@ -297,7 +347,11 @@ try {
   const svg = Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#ddd"/></svg>',
   )
-  await loc('input[type=file]').setInputFiles({ name: 'demo.svg', mimeType: 'image/svg+xml', buffer: svg })
+  await loc('input[type=file]').setInputFiles({
+    name: 'demo.svg',
+    mimeType: 'image/svg+xml',
+    buffer: svg,
+  })
   await loc('dialog').waitFor({ state: 'hidden' })
   const mark = loc('.brand-preview img')
   await mark.waitFor()
