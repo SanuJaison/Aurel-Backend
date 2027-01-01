@@ -8,7 +8,7 @@
     "start": "tsx src/server.ts",
     "build": "tsc --noEmit",
     "test:browser": "node --import tsx test/browser.mjs && node --import tsx test/feedback.mjs",
-    "test": "tsx --test test/api.test.ts"
+    "test": "tsx --test test/api.test.ts test/render.test.ts"
   },
   "dependencies": {
     "@aurel/shared": "file:./shared",

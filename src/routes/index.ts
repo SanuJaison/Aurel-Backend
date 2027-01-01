@@ -1,9 +1,11 @@
 import { Router } from 'express'
-import { entry, account } from '../controllers/account'
+import { entry, account, session } from '../controllers/account'
 import { media } from '../controllers/media'
 import { journal } from '../controllers/journal'
-import { authenticate } from '../middleware/auth'
+import { authenticate, requireUnlock } from '../middleware/auth'
 export const api = Router()
 api.use(entry)
 api.use(authenticate)
+api.use(session)
+api.use(requireUnlock)
 api.use(account, journal, media)

@@ -1,4 +1,5 @@
 import { fixture } from './fixture.ts'
+import { lockChecks } from './browser-lock.mjs'
 import { chromium } from 'playwright-core'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -48,18 +49,19 @@ try {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(130)
   }
+  const lock = lockChecks(page)
   const fromPage = async (path, method = 'GET', data) =>
     page.evaluate(
-      async ({ path, method, data }) => {
+      async ({ path, method, data, grant }) => {
         const r = await fetch('/api/' + path, {
           method,
-          headers: { 'Content-Type': 'application/json', 'X-Aurel': 'web' },
+          headers: { 'Content-Type': 'application/json', 'X-Aurel': 'web', 'X-Aurel-Unlock': grant },
           body: JSON.stringify(data),
         })
         if (!r.ok) throw Error('request failed ' + path + ' ' + r.status)
         return (await r.json()).data
       },
-      { path, method, data },
+      { path, method, data, grant: await lock.grant() },
     )
   page.setDefaultTimeout(9000)
   page.on('requestfailed', (r) => {
@@ -85,6 +87,8 @@ try {
   await loc('input[name=password]').fill(initialPassword)
   await click('Create account')
   await click('I saved my code')
+  await snap('lock-setup')
+  await lock.setup()
   await role('Add item').first().waitFor()
 
   const saved = async () => (await fromPage('auth/me')).preferences
@@ -108,6 +112,28 @@ try {
   assert.deepEqual(layout, { complete: true, allVisible: true, columns: true })
   await snap('dashboard-empty')
   await click('Customize')
+  await role('Citron').waitFor()
+  for (const width of [1370, 390, 1024, 1536]) {
+    await page.setViewportSize({ width, height: 870 })
+    await page.waitForTimeout(220)
+    const grid = await loc('.theme-grid').evaluate((el) => {
+      const buttons = [...el.querySelectorAll('button')]
+      const last = buttons.at(-1)
+      return {
+        total: buttons.length,
+        columns: buttons.filter((b) => b.offsetTop === buttons[0].offsetTop).length,
+        full: Math.abs(last.getBoundingClientRect().right - el.getBoundingClientRect().right) <= 1,
+      }
+    })
+    assert.equal(grid.total, 14)
+    assert(grid.full, 'Theme row gap at width ' + width)
+    if (width === 390) assert.equal(grid.columns, 2)
+    if (width >= 1370) assert.equal(grid.columns, 7)
+  }
+  await page.setViewportSize({ width: 1370, height: 870 })
+  await click('Crimson')
+  await click('Citron')
+  await loc('.theme-grid').getByRole('button', { name: 'Aurel', exact: true }).click()
   assert.equal(await role('Reset').isDisabled(), true)
   await role('Reset').evaluate((button) => button.click())
   assert.equal(await loc('dialog,.savebar').count(), 0)
@@ -207,6 +233,7 @@ try {
   const f = (await saved()).feedback
   assert(f.clip && f.tone === 'Custom' && f.position === 'Top right')
   await page.goto(base + '/unrecognized/path')
+  await lock.unlock()
   await page.getByText('This page is missing').waitFor()
   await snap('404')
   await click('Go home')
@@ -250,6 +277,28 @@ try {
   assert.equal((await fromPage('auth/me')).email, 'mira@example.test')
   await snap('security')
   console.log('Locked email, mismatched passwords, reused password, and new password passed')
+  await page.setViewportSize({ width: 360, height: 780 })
+  await click('Change app lock')
+  await input('Current PIN').fill('238651')
+  await dialogButton('Continue').click()
+  await dialogButton('Pattern').click()
+  const pattern = async () => {
+    for (const id of [1, 4, 7, 8, 9]) await click('Dot ' + id)
+  }
+  await pattern()
+  await dialogButton('Continue').click()
+  await pattern()
+  await dialogButton('Change app lock').click()
+  await loc('dialog').waitFor({ state: 'hidden' })
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  await role('Dot 1').waitFor()
+  await snap('pattern-lock')
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.equal(await loc('.layout').count(), 0)
+  await pattern()
+  await click('Unlock')
+  await role('Change app lock').waitFor()
+  console.log('Mobile pattern setup, background lock and unlock passed')
   assert.equal(errors.length, 0)
   console.log('All browser checks passed')
 } catch (e) {

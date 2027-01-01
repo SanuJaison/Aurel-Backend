@@ -2,13 +2,15 @@ import { randomBytes } from 'node:crypto'
 import bcrypt from 'bcrypt'
 import { Router, type Request } from 'express'
 import { rateLimit } from 'express-rate-limit'
-import { defaults, preferencesSchema, registration, emptyPrefs } from '@aurel/shared'
+import { defaults, preferencesSchema, registration, emptyPrefs, lockSetup } from '@aurel/shared'
+import { z } from 'zod'
 import { Users, Categories, Assets, Items, Sessions, publicUser, dto, assetDto } from '../models'
 import { check, ok } from '../middleware/http'
-import { clear, issue } from '../middleware/auth'
+import { clear, issue, lockedState, digest, newGrant } from '../middleware/auth'
 import { current, renew, login, recovery, profile } from '../validators'
 import { verifyPrefs } from '../services/ownership'
 export const entry = Router(),
+  session = Router(),
   account = Router()
 const limited = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -21,6 +23,20 @@ const limited = rateLimit({
 const code = () => randomBytes(24).toString('base64url')
 const invalid = 'The email or password is incorrect.'
 const dummy = bcrypt.hashSync(code(), 12)
+const attempts = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  keyGenerator: (req) => req.owner._id,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { code: 429, message: 'Too many lock attempts. Try again in 15 minutes.' } },
+})
+const lockInput = z
+  .string()
+  .min(1)
+  .max(72)
+  .refine((value) => Buffer.byteLength(value) <= 72)
 async function requireNewPassword(value: string, hash: string) {
   check(
     !(await bcrypt.compare(value, hash)),
@@ -82,6 +98,7 @@ entry.post(['/auth/reset', '/auth/recover'], limited, async (req, res) => {
         passwordHash: await bcrypt.hash(input.password, 12),
         recoveryHash: await bcrypt.hash(next, 12),
       },
+      $unset: { lockHash: 1, lockMethod: 1 },
       $inc: { version: 1 },
     },
     { returnDocument: 'after' },
@@ -90,11 +107,59 @@ entry.post(['/auth/reset', '/auth/recover'], limited, async (req, res) => {
   await Sessions.deleteMany({ userId: updated._id })
   await issue(req, res, updated, next)
 })
-account.get('/auth/me', (req, res) => ok(res, publicUser(req.owner)))
-account.post('/auth/logout', async (req, res) => {
+// The session identifies an account. A separate in-memory grant opens its private data.
+session.get('/auth/me', (req, res) =>
+  ok(res, req.unlocked ? publicUser(req.owner) : lockedState(req.owner)),
+)
+session.post('/auth/logout', async (req, res) => {
   await Sessions.deleteOne({ _id: req.sessionId, userId: req.owner._id })
   clear(res)
   res.sendStatus(204)
+})
+session.post('/auth/lock', async (req, res) => {
+  const grant = req.get('X-Aurel-Unlock')
+  if (grant)
+    await Sessions.updateOne(
+      { _id: req.sessionId, userId: req.owner._id, grantHash: digest(grant) },
+      { $unset: { grantHash: 1 } },
+    )
+  res.sendStatus(204)
+})
+session.post('/auth/unlock', attempts, async (req, res) => {
+  const { secret } = z.strictObject({ secret: lockInput }).parse(req.body)
+  check(req.owner.lockHash, 409, 'Set up your app lock first.')
+  check(await bcrypt.compare(secret, req.owner.lockHash), 403, 'Incorrect app lock. Try again.')
+  await attempts.resetKey(req.owner._id)
+  const grant = newGrant()
+  const result = await Sessions.updateOne(
+    { _id: req.sessionId, userId: req.owner._id, version: req.owner.version },
+    { $set: { grantHash: digest(grant) } },
+  )
+  check(result.matchedCount, 401, 'Sign in again to continue.')
+  ok(res, { user: publicUser(req.owner), grant })
+})
+session.put('/auth/lock', attempts, async (req, res) => {
+  const { method, secret } = lockSetup.parse(req.body)
+  const previous = req.owner.lockHash
+  if (previous) {
+    check(req.unlocked, 403, 'Unlock your space first.')
+    const value = lockInput.parse(req.body.current)
+    check(await bcrypt.compare(value, previous), 403, 'Incorrect current app lock.')
+  }
+  check(
+    !(await bcrypt.compare(secret, req.owner.passwordHash)),
+    400,
+    'Use a different lock from your sign-in password.',
+  )
+  const updated = await Users.findOneAndUpdate(
+    { _id: req.owner._id, version: req.owner.version, lockHash: previous ?? { $exists: false } },
+    { $set: { lockMethod: method, lockHash: await bcrypt.hash(secret, 12) }, $inc: { version: 1 } },
+    { returnDocument: 'after' },
+  )
+  check(updated, 409, 'Your lock changed. Sign in again.')
+  await attempts.resetKey(updated._id)
+  await Sessions.deleteMany({ userId: updated._id, version: { $ne: updated.version } })
+  await issue(req, res, updated, undefined, 200, true)
 })
 const verify = async (req: Request, password: string) =>
   check(await bcrypt.compare(password, req.owner.passwordHash), 403, 'Check your current password.')
@@ -122,8 +187,15 @@ account.put('/auth/preferences', async (req, res) => {
 account.put(['/auth/password', '/auth/code'], limited, async (req, res) => {
   const changing = req.path === '/auth/password'
   const change = changing ? renew.parse(req.body) : null
-  if (change) await requireNewPassword(change.password, req.owner.passwordHash)
-  else await verify(req, current.parse(req.body).currentPassword)
+  if (change) {
+    await requireNewPassword(change.password, req.owner.passwordHash)
+    if (req.owner.lockHash)
+      check(
+        !(await bcrypt.compare(change.password, req.owner.lockHash)),
+        400,
+        'Use a different password from your app lock.',
+      )
+  } else await verify(req, current.parse(req.body).currentPassword)
   const next = code()
   const updated = await Users.findOneAndUpdate(
     { _id: req.owner._id, version: req.owner.version },
@@ -138,7 +210,7 @@ account.put(['/auth/password', '/auth/code'], limited, async (req, res) => {
   )
   check(updated, 409, 'Sign in again.')
   await Sessions.deleteMany({ userId: req.owner._id })
-  await issue(req, res, updated, next)
+  await issue(req, res, updated, next, 200, true)
 })
 account.get('/account/export', async (req, res) => {
   const owner = { userId: req.owner._id }

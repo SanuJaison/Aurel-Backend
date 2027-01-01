@@ -4,8 +4,8 @@
 
 | Model | Data and indexes |
 | --- | --- |
-| AurelUser | Unique normalized email, name, bcrypt password and recovery hashes, session version, validated preferences |
-| AurelSession | Indexed userId, version and TTL expiry. Authentication also checks expiration directly. |
+| AurelUser | Unique normalized email, name, bcrypt password, recovery and app lock hashes, lock method, session version, validated preferences |
+| AurelSession | Indexed userId, version, hash of the current unlock grant and TTL expiry. Authentication also checks expiration directly. |
 | AurelCategory | userId, name, normalized name, description, icon, color and default flag. A compound unique index prevents duplicate normalized names within an account. |
 | AurelItem | userId, title, description, categoryId, tags, notes, location, status, priority, budget, currency, dates, starred flag, cover, media, links, custom fields and custom sort position. Owner-first indexes support common queries. |
 | AurelMedia | userId, name, size, kind, MIME type, format, provider, resource and private object key. Indexed by owner and creation time. |

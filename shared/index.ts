@@ -79,6 +79,24 @@ export const password = z
   .min(10, 'Use at least 10 characters')
   .refine((v) => new TextEncoder().encode(v).length <= 72, 'Use at most 72 bytes')
 export const registration = z.object({ name: label, email, password })
+export const lockMethod = z.enum(['pin', 'phrase', 'pattern'])
+export type LockMethod = z.infer<typeof lockMethod>
+export type Locked = { locked: true; method: LockMethod | null }
+export const lockSetup = z
+  .object({
+    method: lockMethod,
+    secret: z.string().min(1).max(72),
+    confirm: z.string().max(72),
+  })
+  .superRefine(({ method, secret, confirm }, ctx) => {
+    const issue = (message: string) => ctx.addIssue({ code: 'custom', message })
+    if (method === 'pin' && !/^\d{6,12}$/.test(secret)) issue('Use 6 to 12 digits.')
+    if (method === 'phrase' && (secret.trim().length < 6 || new TextEncoder().encode(secret).length > 72))
+      issue('Use at least 6 characters and at most 72 bytes.')
+    if (method === 'pattern' && (!/^[1-9]{5,9}$/.test(secret) || new Set(secret).size !== secret.length))
+      issue('Connect at least 5 different dots.')
+    if (secret !== confirm) issue('The two entries don’t match.')
+  })
 export const categorySchema = z.object({ name: label, description: text, icon: asset, color })
 export const mediaSchema = z.object({
   name: label.or(z.string().min(1).max(255)),
@@ -196,7 +214,7 @@ export type Category = z.infer<typeof categorySchema> & {
   completed: number
   isDefault: boolean
 }
-export type User = { id: string; name: string; email: string; preferences: Prefs }
+export type User = { id: string; name: string; email: string; preferences: Prefs; lockMethod: LockMethod }
 export type Summary = {
   total: number
   finished: number

@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken'
+import { createHash, randomBytes } from 'node:crypto'
 import { preferencesSchema } from '@aurel/shared'
 import type { Request, Response, NextFunction } from 'express'
 import { Users, Sessions, publicUser, type Account } from '../models'
@@ -9,15 +10,28 @@ declare global {
     interface Request {
       owner: Account
       sessionId: string
+      unlocked: boolean
     }
   }
 }
 const duration = 12 * 3600
 const cookie = { httpOnly: true, sameSite: 'strict' as const, secure: production, path: '/api' }
-export async function issue(req: Request, res: Response, user: Account, code?: string, status = 200) {
+export const lockedState = (user: Account) => ({ locked: true, method: user.lockMethod ?? null })
+export const newGrant = () => randomBytes(32).toString('base64url')
+export const digest = (grant: string) => createHash('sha256').update(grant).digest('hex')
+export async function issue(
+  req: Request,
+  res: Response,
+  user: Account,
+  code?: string,
+  status = 200,
+  unlocked = false,
+) {
+  const grant = unlocked && user.lockHash ? newGrant() : undefined
   const s = await Sessions.create({
     userId: user._id,
     version: user.version,
+    grantHash: grant ? digest(grant) : undefined,
     expires: new Date(Date.now() + duration * 1000),
   })
   const token = jwt.sign({ sid: s._id }, settings.JWT_SECRET, {
@@ -28,7 +42,16 @@ export async function issue(req: Request, res: Response, user: Account, code?: s
   })
   const mobile = req.get('X-Aurel') === 'mobile'
   if (!mobile) res.cookie('aurel', token, { ...cookie, maxAge: duration * 1000 })
-  ok(res, { user: publicUser(user), recoveryCode: code, token: mobile ? token : undefined }, status)
+  ok(
+    res,
+    {
+      user: grant ? publicUser(user) : lockedState(user),
+      grant,
+      recoveryCode: code,
+      token: mobile ? token : undefined,
+    },
+    status,
+  )
 }
 export function clear(res: Response) {
   res.clearCookie('aurel', cookie)
@@ -58,6 +81,8 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       if (user) {
         req.owner = { ...user, preferences: preferencesSchema.parse(user.preferences) }
         req.sessionId = token.sid
+        const grant = req.get('X-Aurel-Unlock')
+        req.unlocked = Boolean(user.lockHash && grant && session.grantHash === digest(grant))
         return next()
       }
     }
@@ -67,4 +92,12 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     return ok(res, null)
   }
   check(null, 401, 'Sign in again to continue.')
+}
+
+export function requireUnlock(req: Request, res: Response, next: NextFunction) {
+  if (req.unlocked) return next()
+  res.status(423).json({
+    error: { code: 423, message: 'Unlock your space to continue.' },
+    data: lockedState(req.owner),
+  })
 }

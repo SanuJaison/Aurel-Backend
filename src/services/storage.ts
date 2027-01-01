@@ -37,6 +37,11 @@ export const incoming = resolve(mediaRoot, 'incoming')
 export async function prepareStorage() {
   await mkdir(incoming, { recursive: true })
 }
+// Each asset keeps its original provider, even if the default for new uploads changes.
+export function requireStorage(provider: Storage['provider']) {
+  const ready = provider === 'local' ? settings.localStorageReady : settings.cloudinaryReady
+  check(ready, 503, 'Media storage is unavailable. Contact the administrator.')
+}
 export async function store(file: Express.Multer.File, type: string, userId: string): Promise<Storage> {
   const format = (await fileTypeFromFile(file.path).catch(() => undefined))?.ext
   check(
@@ -53,12 +58,15 @@ export async function store(file: Express.Multer.File, type: string, userId: str
   )
   check(kind !== 'font' || file.size <= 10 * 1024 * 1024, 413, 'Fonts must be smaller than 10 MB.')
   check(kind !== 'audio' || file.size <= 2 * 1024 * 1024, 413, 'Choose a notification sound up to 2 MB.')
-  const resource = kind === 'video' ? 'video' : 'image'
-  const provider = kind === 'font' || kind === 'audio' ? 'local' : settings.MEDIA_STORAGE
+  const resource = kind === 'font' ? 'raw' : kind === 'audio' ? 'video' : kind
+  const provider = settings.MEDIA_STORAGE
+  requireStorage(provider)
   let key = randomUUID().toString()
   if (provider === 'cloudinary') {
+    // Cloudinary raw IDs include their extension. Image and video IDs exclude it.
+    const suffix = resource === 'raw' ? '.' + format : ''
     const r = await cloudinary.uploader.upload(file.path, {
-      public_id: 'aurel/' + userId + '/' + key,
+      public_id: 'aurel/' + userId + '/' + key + suffix,
       resource_type: resource,
       type: 'authenticated',
       overwrite: false,
@@ -69,6 +77,7 @@ export async function store(file: Express.Multer.File, type: string, userId: str
   return { key, provider, resource, format: format!, name, size: file.size, kind, mime }
 }
 export async function discard(file: Storage) {
+  requireStorage(file.provider)
   if (file.provider === 'cloudinary')
     await cloudinary.uploader.destroy(file.key, {
       type: 'authenticated',
@@ -78,6 +87,7 @@ export async function discard(file: Storage) {
   else await rm(resolve(mediaRoot, file.key), { force: true })
 }
 export async function deliver(req: Request, res: Response, file: Stored) {
+  requireStorage(file.provider)
   res.set({
     'Cache-Control': 'private, no-store',
     'Content-Type': file.mime,
@@ -88,12 +98,17 @@ export async function deliver(req: Request, res: Response, file: Stored) {
     res.sendFile(file.key, { root: mediaRoot, dotfiles: 'deny', cacheControl: false, acceptRanges: true })
     return
   }
-  const url = cloudinary.utils.private_download_url(file.key, file.format, {
+  // Keep signed delivery URLs on the server. Only the authenticated owner receives bytes.
+  const url = cloudinary.url(file.key, {
+    secure: true,
+    sign_url: true,
     resource_type: file.resource,
     type: 'authenticated',
-    expires_at: Math.floor(Date.now() / 1000) + 60,
+    format: file.resource === 'raw' ? undefined : file.format,
   })
-  const response = await fetch(url, { headers: req.headers.range ? { Range: req.headers.range } : {} })
+  const headers = new Headers({ 'Accept-Encoding': 'identity' })
+  if (req.headers.range) headers.set('Range', req.headers.range)
+  const response = await fetch(url, { headers })
   if (!response.ok || !response.body) throw new HttpError(502, 'Unable to read the stored file.')
   for (const name of ['content-length', 'content-range', 'accept-ranges']) {
     const field = response.headers.get(name)

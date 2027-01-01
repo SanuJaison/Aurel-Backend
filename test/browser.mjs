@@ -1,4 +1,5 @@
 import { fixture } from './fixture.ts'
+import { lockChecks } from './browser-lock.mjs'
 import { chromium } from 'playwright-core'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -48,18 +49,19 @@ try {
     await page.keyboard.press('Escape')
     await page.waitForTimeout(130)
   }
+  const lock = lockChecks(page)
   const fromPage = async (path, method = 'GET', data) =>
     page.evaluate(
-      async ({ path, method, data }) => {
+      async ({ path, method, data, grant }) => {
         const r = await fetch('/api/' + path, {
           method,
-          headers: { 'Content-Type': 'application/json', 'X-Aurel': 'web' },
+          headers: { 'Content-Type': 'application/json', 'X-Aurel': 'web', 'X-Aurel-Unlock': grant },
           body: JSON.stringify(data),
         })
         if (!r.ok) throw Error('request failed ' + path + ' ' + r.status)
         return (await r.json()).data
       },
-      { path, method, data },
+      { path, method, data, grant: await lock.grant() },
     )
   page.setDefaultTimeout(9000)
   page.on('requestfailed', (r) => {
@@ -84,7 +86,12 @@ try {
   await loc('input[name=password]').fill(randomUUID())
   await click('Create account')
   await click('I saved my code')
+  await lock.setup()
   await role('Add item').waitFor()
+  await click('Lock now')
+  await input('PIN').waitFor()
+  await snap('locked')
+  await lock.unlock()
   await snap('empty')
   console.log('Registered user and entered workspace')
   await click('Add item')
@@ -132,6 +139,7 @@ try {
     })
   }
   await page.reload()
+  await lock.unlock()
   await loc('article').first().waitFor()
   await snap('populated')
   const pos = async () =>
@@ -190,7 +198,9 @@ try {
   await snap('gallery')
   console.log('Gallery upload and customizations')
   await page.reload()
+  await lock.unlock()
   await loc('.library-grid button').first().waitFor()
+  await page.waitForFunction(() => document.querySelector('.library-grid img')?.naturalWidth > 0)
   assert.equal((await fromPage('auth/me')).preferences.labels.greeting, 'Hello')
   await click('My bucket list')
   for (const width of [320, 375, 390, 640, 768, 960, 1100, 1440]) {
@@ -217,6 +227,7 @@ try {
   await click('Sort by')
   await page.getByRole('option', { name: 'Custom order' }).click()
   await click('Apply filters')
+  await loc('.arrange .grip').nth(8).waitFor({ state: 'attached' })
   const ids = await loc('.arrange .grip').evaluateAll((buttons) =>
     buttons.map((button) => button.getAttribute('aria-label').split(' ')[1]),
   )
@@ -261,12 +272,25 @@ try {
   const field = input('Hex Button fill')
   await field.fill('#95e7cb')
   await escape()
+  const brandName = input('Workspace name')
+  await brandName.fill('My space')
+  await loc('.brand-preview .default-mark').waitFor()
+  assert.equal(await loc('.brand-preview .brand-name').innerText(), 'My space')
   await click('Custom logo')
   const svg = Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#ddd"/></svg>',
   )
   await loc('input[type=file]').setInputFiles({ name: 'demo.svg', mimeType: 'image/svg+xml', buffer: svg })
   await loc('dialog').waitFor({ state: 'hidden' })
+  const mark = loc('.brand-preview img')
+  await mark.waitFor()
+  const logoPath = await mark.getAttribute('src')
+  assert.equal(await brandName.inputValue(), 'My space')
+  await click('Reset workspace name')
+  assert.equal(await mark.getAttribute('src'), logoPath)
+  assert.equal(await loc('.brand-preview .brand-name').innerText(), 'Aurel')
+  await brandName.fill('My journal')
+  assert.equal(await mark.getAttribute('src'), logoPath)
   await click('Typography')
   await click('Add font')
   await loc('input[type=file]').setInputFiles('../frontend/public/branding/fonts/manrope.woff2')
@@ -284,6 +308,9 @@ try {
   const prefs = (await fromPage('auth/me')).preferences
   assert.equal(prefs.dark.primary, '#95e7cb')
   assert(prefs.logo)
+  assert.equal(prefs.name, 'My journal')
+  assert.equal(await loc('.brand-link .brand-name').innerText(), 'My journal')
+  assert.equal(await loc('.brand-link img').getAttribute('src'), logoPath)
   assert(prefs.fonts.display.startsWith('asset:'))
   assert.equal(prefs.nav[1], 'dashboard')
   console.log('Custom SVG, WOFF2, hex and keyboard reorder persisted')

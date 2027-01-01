@@ -1,12 +1,13 @@
 import { rm } from 'node:fs/promises'
-import { Router, type Request } from 'express'
+import { Router, type Request, type RequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import { z } from 'zod'
 import { id } from '@aurel/shared'
 import { Assets, Items, Categories, assetDto } from '../models'
 import { check, ok } from '../middleware/http'
-import { store, incoming, discard, deliver } from '../services/storage'
+import { settings } from '../config'
+import { store, incoming, discard, deliver, requireStorage } from '../services/storage'
 
 export const media = Router()
 const filter = (req: Request) => ({ _id: id.parse(req.params.id), userId: req.owner._id })
@@ -15,12 +16,16 @@ const upload = multer({
   limits: { fileSize: 100 * 1024 * 1024, files: 15, parts: 18, fields: 2, fieldSize: 1024 },
 })
 const limited = rateLimit({ limit: 80, windowMs: 60000, standardHeaders: true, legacyHeaders: false })
+const canUpload: RequestHandler = (_req, _res, next) => {
+  requireStorage(settings.MEDIA_STORAGE)
+  next()
+}
 const clearTemp = async (files: Express.Multer.File[]) =>
   Promise.allSettled(files.map((file) => rm(file.path, { force: true })))
 media.get('/media', async (req, res) =>
   ok(res, (await Assets.find({ userId: req.owner._id }).sort({ createdAt: -1 }).lean()).map(assetDto)),
 )
-media.post('/media/upload', limited, upload.array('files', 15), async (req, res) => {
+media.post('/media/upload', limited, canUpload, upload.array('files', 15), async (req, res) => {
   const files = req.files as Express.Multer.File[]
   check(files?.length, 400, 'Select at least one file.')
   const uploaded: Awaited<ReturnType<typeof store>>[] = []
@@ -42,13 +47,14 @@ media.get('/media/:id', async (req, res) => {
   check(a)
   await deliver(req, res, a)
 })
-media.put('/media/:id', limited, upload.single('file'), async (req, res) => {
+media.put('/media/:id', limited, canUpload, upload.single('file'), async (req, res) => {
   const f = req.file
   check(f, 400, 'Select a replacement file.')
   try {
     const where = filter(req),
       old = await Assets.findOne(where).lean()
     check(old)
+    requireStorage(old.provider)
     const replacement = await store(f, old.kind, where.userId)
     const updated = await Assets.findOneAndUpdate(
       { ...where, key: old.key },

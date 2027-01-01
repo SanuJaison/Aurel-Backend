@@ -1,5 +1,5 @@
 import { Schema, model, Types } from 'mongoose'
-import type { Prefs, ItemDraft, Asset, Category } from '@aurel/shared'
+import type { Prefs, ItemDraft, Asset, Category, LockMethod } from '@aurel/shared'
 export const newId = () => new Types.ObjectId().toHexString()
 const key = { type: String, default: newId }
 const owner = { type: String, required: true, ref: 'AurelUser' }
@@ -11,6 +11,8 @@ export type Account = RecordBase & {
   name: string
   passwordHash: string
   recoveryHash: string
+  lockHash?: string
+  lockMethod?: LockMethod
   preferences: Prefs
   version: number
 }
@@ -21,6 +23,8 @@ const user = new Schema<Account>(
     email: { type: String, required: true, unique: true },
     passwordHash: { type: String, required: true },
     recoveryHash: { type: String, required: true },
+    lockHash: String,
+    lockMethod: { type: String, enum: ['pin', 'phrase', 'pattern'] },
     preferences: { type: Schema.Types.Mixed, required: true },
     version: { type: Number, default: 1 },
   },
@@ -28,7 +32,7 @@ const user = new Schema<Account>(
 )
 export const Users = model('AurelUser', user)
 const session = new Schema(
-  { _id: key, userId: owner, expires: { type: Date, required: true }, version: Number },
+  { _id: key, userId: owner, expires: { type: Date, required: true }, version: Number, grantHash: String },
   opts,
 )
 session.index({ expires: 1 }, { expireAfterSeconds: 0 })
@@ -128,5 +132,5 @@ export function assetDto(a: Stored) {
   }
 }
 export function publicUser(u: Account) {
-  return { id: u._id, name: u.name, email: u.email, preferences: u.preferences }
+  return { id: u._id, name: u.name, email: u.email, preferences: u.preferences, lockMethod: u.lockMethod }
 }

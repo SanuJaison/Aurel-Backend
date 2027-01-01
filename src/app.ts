@@ -7,6 +7,7 @@ import { api } from './routes'
 import { handleError, HttpError } from './middleware/http'
 export function makeApp() {
   const app = express()
+  if (settings.onRender) app.set('trust proxy', 1)
   const allowed = (origin: string) =>
     origin === settings.WEB_ORIGIN ||
     (!production && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))

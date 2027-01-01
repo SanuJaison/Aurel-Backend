@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import request from 'supertest'
 import { fixture } from './fixture'
 import { randomUUID } from 'node:crypto'
+import { defaults, type Category } from '@aurel/shared'
 test(
   'Account boundaries, recovery, journal, filters and file lifecycle',
   { timeout: 180000 },
@@ -16,15 +17,40 @@ test(
     const account = { name: 'Ada', email: 'ada@example.test', password }
     const signup = await a.post('/api/auth/register').send(account).expect(201)
     const recovery = signup.body.data.recoveryCode
-    assert(recovery && signup.body.data.user.name === 'Ada')
+    assert(recovery)
+    assert.deepEqual(signup.body.data.user, { locked: true, method: null })
+    await a.get('/api/items').expect(423)
+    const pin = { method: 'pin', secret: '851236', confirm: '851236' }
+    await a
+      .put('/api/auth/lock')
+      .send({ ...pin, confirm: '000000' })
+      .expect(400)
+    await a
+      .put('/api/auth/lock')
+      .send({ method: 'phrase', secret: password, confirm: password })
+      .expect(400)
+    const setup = (await a.put('/api/auth/lock').send(pin).expect(200)).body.data
+    assert.equal(setup.user.name, 'Ada')
+    await a.get('/api/account/export').expect(423)
+    assert.deepEqual((await a.get('/api/auth/me')).body.data, { locked: true, method: 'pin' })
+    await a.put('/api/auth/lock').send(pin).expect(403)
+    a.set('X-Aurel-Unlock', setup.grant)
     await b
       .post('/api/auth/register')
       .send({ ...account, name: 'Bea', email: 'bea@example.test' })
       .expect(201)
+    const phrase = { method: 'phrase', secret: 'separate phrase', confirm: 'separate phrase' }
+    b.set('X-Aurel-Unlock', (await b.put('/api/auth/lock').send(phrase).expect(200)).body.data.grant)
     await request(app).get('/api/items').expect(401)
     await request(app).post('/api/auth/login').send(account).expect(403)
-    const cats = (await a.get('/api/categories').expect(200)).body.data
+    const cats: Category[] = (await a.get('/api/categories').expect(200)).body.data
     assert.equal(cats.length, 11)
+    assert.deepEqual(
+      cats.map(({ name, icon, color }) => [name, icon, color]),
+      defaults,
+    )
+    assert(cats.every((category) => category.isDefault && category.total === 0))
+    assert.equal((await a.get('/api/items').expect(200)).body.data.total, 0)
     const category = { name: 'New group', icon: 'Cloud', description: 'Things', color: '#f8f8f8' }
     const categoryId = (await a.post('/api/categories').send(category).expect(201)).body.data.id
     await b
@@ -35,15 +61,24 @@ test(
       .put('/api/categories/' + categoryId)
       .send({ ...category, name: 'Tickets' })
       .expect(200)
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    )
     const media = (
-      await a
-        .post('/api/media/upload?type=image')
-        .attach('files', '../frontend/docs/preview/editorial.png')
-        .expect(201)
+      await a.post('/api/media/upload?type=image').attach('files', png, 'pixel.png').expect(201)
     ).body.data[0]
     await b.get(media.url).expect(404)
     await b.delete(media.url).expect(404)
     await a.get(media.url).set('Range', 'bytes=0-12').expect(206)
+    await a.post('/api/auth/lock').expect(204)
+    await a.get(media.url).expect(423)
+    await a.get('/api/categories').expect(423)
+    await a.post('/api/auth/unlock').send({ secret: '000000' }).expect(403)
+    const unlocked = (await a.post('/api/auth/unlock').send({ secret: pin.secret }).expect(200)).body.data
+    assert.notEqual(setup.grant, unlocked.grant)
+    await a.get(media.url).expect(423)
+    a.set('X-Aurel-Unlock', unlocked.grant)
     await a.post('/api/media/upload').attach('files', Buffer.from('invalid'), 'file.png').expect(400)
     const data = {
       categoryId,
@@ -115,6 +150,7 @@ test(
     assert.equal((await a.get('/api/auth/me')).body.data.preferences.labels.items, 'My ideas')
     const exportData = (await a.get('/api/account/export')).body.data
     assert(!JSON.stringify(exportData).includes('passwordHash'))
+    assert(!JSON.stringify(exportData).includes('lockHash'))
     assert.equal(exportData.items.length, 1)
     assert.equal((await b.get('/api/account/export')).body.data.items.length, 0)
     await a
@@ -128,6 +164,11 @@ test(
     await a.post('/api/auth/logout').expect(204)
     await a.get('/api/items').expect(401)
     await a.post('/api/auth/login').send(account).expect(200)
+    await a.get('/api/items').expect(423)
+    a.set(
+      'X-Aurel-Unlock',
+      (await a.post('/api/auth/unlock').send({ secret: pin.secret }).expect(200)).body.data.grant,
+    )
     await a.put('/api/auth/profile').send({ name: 'Ada', email: 'changed@example.test' }).expect(400)
     await a.put('/api/auth/profile').send({ name: 'Ada Updated' }).expect(200)
     assert.equal((await a.get('/api/auth/me')).body.data.email, account.email)
@@ -140,13 +181,17 @@ test(
       .expect(400)
     const next = randomUUID(),
       reset = { email: account.email, password: next, code: recovery }
-    await agent().post('/api/auth/reset').send(reset).expect(200)
+    const recovered = await agent().post('/api/auth/reset').send(reset).expect(200)
+    assert.deepEqual(recovered.body.data.user, { locked: true, method: null })
     await a.get('/api/items').expect(401)
     await agent().post('/api/auth/reset').send(reset).expect(400)
     await a
       .post('/api/auth/login')
       .send({ ...account, password: next })
       .expect(200)
+    const pattern = { method: 'pattern', secret: '14789', confirm: '14789' }
+    await a.put('/api/auth/lock').send({ method: 'pattern', secret: '11111', confirm: '11111' }).expect(400)
+    a.set('X-Aurel-Unlock', (await a.put('/api/auth/lock').send(pattern).expect(200)).body.data.grant)
     const secondDevice = agent()
     await secondDevice
       .post('/api/auth/login')
@@ -158,8 +203,19 @@ test(
       .send({ password: fresh, confirmPassword: fresh })
       .expect(200)
     assert(changed.body.data.recoveryCode)
+    a.set('X-Aurel-Unlock', changed.body.data.grant)
     await secondDevice.get('/api/items').expect(401)
     await a.get('/api/items').expect(200)
+    const rotated = await a
+      .put('/api/auth/lock')
+      .send({ ...phrase, current: pattern.secret })
+      .expect(200)
+    await a.get('/api/items').expect(423)
+    a.set('X-Aurel-Unlock', rotated.body.data.grant)
+    await a.post('/api/auth/lock').expect(204)
+    for (let n = 0; n < 5; n++)
+      await a.post('/api/auth/unlock').send({ secret: pattern.secret }).expect(403)
+    await a.post('/api/auth/unlock').send({ secret: phrase.secret }).expect(429)
     await agent()
       .post('/api/auth/login')
       .send({ ...account, password: next })
