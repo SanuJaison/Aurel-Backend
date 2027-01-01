@@ -43,6 +43,14 @@ test('Render origins, storage safeguards and private media', { timeout: 180000 }
   } finally {
     settings.localStorageReady = localStorageReady
   }
+  const browser = await request(app).get('/').set('Accept', 'text/html').expect('Content-Type', /html/).expect(200)
+  assert.match(browser.text, /API is online/)
+  assert.match(browser.text, /href="\/api\/health"/)
+  await request(app).get('/').set('Accept', 'application/json').expect(200, {
+    data: { service: 'Aurel API', ready: true, health: '/api/health' },
+  })
+  await request(app).head('/').expect(200)
+  await request(app).get('/unknown').expect(404, { error: { code: 404, message: 'Endpoint not found' } })
   await request(app)
     .get('/api/health')
     .set('Origin', origin)

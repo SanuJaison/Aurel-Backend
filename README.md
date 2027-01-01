@@ -6,7 +6,7 @@ Run `npm run dev` in this folder for Nodemon and TypeScript. Start the [frontend
 
 1. In Render, choose **New → Blueprint** and connect **SanuJaison/Aurel-Backend** on `main`. The [Blueprint](render.yaml) defines one free web service. Leave the root directory empty. The repository itself is the backend.
 2. Enter `MONGODB_URI` and `WEB_ORIGIN` when prompted. Use your frontend's exact origin, such as `http://localhost:5173` for local Vite. Render generates a separate `JWT_SECRET` and supplies `PORT`. Keep credentials in Render's environment settings.
-3. If Atlas restricts connections, allow the service's [outbound IP ranges](https://render.com/docs/outbound-ip-addresses) in Atlas Network Access. Check `/api/health` for a ready response once connected.
+3. If Atlas restricts connections, allow the service's [outbound IP ranges](https://render.com/docs/outbound-ip-addresses) in Atlas Network Access. Open the service URL for the API status page. Use `/api/health` for the Render health check. The sign-in screen belongs to the separate frontend.
 4. To enable private uploads, set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` together in the Render service's environment. Remove any old `MEDIA_STORAGE=local` override. Local `.env` files stay off GitHub.
 5. For local Vite with the hosted API, set `API_TARGET` to the service's HTTPS origin in the frontend's `.env.local` and restart Vite. For a hosted frontend, proxy `/api/*` through the website, including the path, cookies, origin and range headers. Set `WEB_ORIGIN` to the site's HTTPS origin. Sessions use secure, same-site cookies in production.
 

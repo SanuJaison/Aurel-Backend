@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Aurel API · Online</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        color: #fafafa;
+        background: radial-gradient(ellipse at top, #191919, #070707 65%);
+        font: 15px/1.6 system-ui, sans-serif;
+      }
+      main {
+        width: min(100%, 440px);
+        padding: clamp(24px, 6vw, 38px);
+        border: 1px solid #292929;
+        border-radius: 22px;
+        background: #101010;
+        box-shadow: 0 22px 70px #0005;
+      }
+      header { display: flex; align-items: center; gap: 6px; font-size: 23px; font-weight: 700; letter-spacing: -.05em; }
+      h1 { margin: 32px 0 6px; font-size: 26px; letter-spacing: -.045em; }
+      h1::before {
+        content: '';
+        display: inline-block;
+        vertical-align: .14em;
+        margin: 0 13px 0 5px;
+        width: 10px;
+        height: 10px;
+        background: #89e6ae;
+        border-radius: 50%;
+        box-shadow: 0 0 0 5px #89e6ae15;
+      }
+      p { margin: 0 0 24px; color: #b4b4b4; }
+      a { color: inherit; text-underline-offset: 4px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg width="31" height="31" viewBox="0 0 64 64" fill="currentColor" aria-hidden="true">
+          <path d="M6 55Q4 55 4.9 53L23.6 14C25.1 10.8 27.4 9 31 9H39L17.6 55ZM22.5 55L41.9 13.6L48.4 27.1L35 55ZM39.8 55L51 32L60.3 52.5Q61.3 55 58.7 55Z" />
+        </svg>
+        Aurel
+      </header>
+      <h1>API is online</h1>
+      <p>This address serves the Aurel backend. Open the Aurel app to sign in and view your bucket list.</p>
+      <a href="/api/health">Check API health →</a>
+    </main>
+  </body>
+</html>

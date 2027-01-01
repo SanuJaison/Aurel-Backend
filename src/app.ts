@@ -1,10 +1,13 @@
 import express from 'express'
+import { fileURLToPath } from 'node:url'
 import helmet from 'helmet'
 import cors from 'cors'
 import { rateLimit } from 'express-rate-limit'
 import { settings, production } from './config'
 import { api } from './routes'
 import { handleError, HttpError } from './middleware/http'
+const statusPage = fileURLToPath(new URL('./status.html', import.meta.url))
+
 export function makeApp() {
   const app = express()
   if (settings.onRender) app.set('trust proxy', 1)
@@ -14,6 +17,11 @@ export function makeApp() {
   app.disable('x-powered-by')
   app.use(helmet({ strictTransportSecurity: production ? undefined : false }))
   app.use(cors({ origin: (origin, done) => done(null, !origin || allowed(origin)), credentials: true }))
+  app.get('/', (req, res) => {
+    res.vary('Accept').set('Cache-Control', 'no-store')
+    if (req.accepts('json', 'html') === 'html') return res.sendFile(statusPage)
+    res.json({ data: { service: 'Aurel API', ready: true, health: '/api/health' } })
+  })
   app.use('/api', (req, res, next) => {
     const origin = req.get('origin')
     if (origin && !allowed(origin)) throw new HttpError(403, 'Origin not allowed.')
