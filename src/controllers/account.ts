@@ -2,11 +2,18 @@ import { randomBytes } from 'node:crypto'
 import bcrypt from 'bcrypt'
 import { Router, type Request } from 'express'
 import { rateLimit } from 'express-rate-limit'
-import { defaults, preferencesSchema, registration, emptyPrefs, lockSetup } from '@aurel/shared'
+import {
+  coverPhotos,
+  defaults,
+  preferencesSchema,
+  registration,
+  emptyPrefs,
+  lockSetup,
+} from '@aurel/shared'
 import { z } from 'zod'
 import { Users, Categories, Assets, Items, Sessions, publicUser, dto, assetDto } from '../models'
 import { check, ok } from '../middleware/http'
-import { clear, issue, lockedState, digest, newGrant } from '../middleware/auth'
+import { clear, deviceOf, issue, lockedState, digest, newGrant } from '../middleware/auth'
 import { current, renew, login, recovery, profile } from '../validators'
 import { verifyPrefs } from '../services/ownership'
 export const entry = Router(),
@@ -60,7 +67,8 @@ entry.post('/auth/register', limited, async (req, res) => {
   })
   try {
     await Categories.insertMany(
-      defaults.map(([name, icon, color]) => ({
+      defaults.map(([name, icon, color], i) => ({
+        cover: coverPhotos[i],
         name,
         icon,
         color,
@@ -131,11 +139,13 @@ session.post('/auth/unlock', attempts, async (req, res) => {
   check(await bcrypt.compare(secret, req.owner.lockHash), 403, 'Incorrect app lock. Try again.')
   await attempts.resetKey(req.owner._id)
   const grant = newGrant()
+  const device = deviceOf(req)
   const result = await Sessions.updateOne(
     { _id: req.sessionId, userId: req.owner._id, version: req.owner.version },
-    { $set: { grantHash: digest(grant) } },
+    { $set: { grantHash: digest(grant), device } },
   )
   check(result.matchedCount, 401, 'Sign in again to continue.')
+  await Users.updateOne({ _id: req.owner._id }, { $set: { lastDevice: device } })
   ok(res, { user: publicUser(req.owner), grant })
 })
 session.put('/auth/lock', attempts, async (req, res) => {
@@ -163,6 +173,28 @@ session.put('/auth/lock', attempts, async (req, res) => {
 })
 const verify = async (req: Request, password: string) =>
   check(await bcrypt.compare(password, req.owner.passwordHash), 403, 'Check your current password.')
+account.put('/account/location', async (req, res) => {
+  const coarse = (max: number) =>
+    z
+      .number()
+      .min(-max)
+      .max(max)
+      .transform((n) => Math.round(n * 10) / 10)
+  const { location } = z
+    .strictObject({
+      location: z.strictObject({ latitude: coarse(90), longitude: coarse(180) }).nullable(),
+    })
+    .parse(req.body)
+  const user = await Users.findByIdAndUpdate(
+    req.owner._id,
+    location
+      ? { $set: { sharedLocation: { ...location, sharedAt: new Date() } } }
+      : { $unset: { sharedLocation: 1 } },
+    { returnDocument: 'after' },
+  )
+  check(user)
+  ok(res, publicUser(user))
+})
 account.put('/auth/profile', limited, async (req, res) => {
   const data = profile.parse(req.body)
   const user = await Users.findByIdAndUpdate(

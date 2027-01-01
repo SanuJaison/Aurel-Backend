@@ -4,6 +4,7 @@ import helmet from 'helmet'
 import cors from 'cors'
 import { rateLimit } from 'express-rate-limit'
 import { settings, production } from './config'
+import { admin } from './controllers/admin'
 import { api } from './routes'
 import { handleError, HttpError } from './middleware/http'
 const statusPage = fileURLToPath(new URL('./status.html', import.meta.url))
@@ -16,6 +17,7 @@ export function makeApp() {
     (!production && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))
   app.disable('x-powered-by')
   app.use(helmet({ strictTransportSecurity: production ? undefined : false }))
+  app.use('/api/admin', express.json({ limit: '8kb' }), admin)
   app.use(cors({ origin: (origin, done) => done(null, !origin || allowed(origin)), credentials: true }))
   app.get('/', (req, res) => {
     res.vary('Accept').set('Cache-Control', 'no-store')

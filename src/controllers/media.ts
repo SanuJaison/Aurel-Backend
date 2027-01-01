@@ -80,7 +80,7 @@ media.delete('/media/:id', async (req, res) => {
     [p.logo, p.avatar, p.wallpaper, p.feedback.clip].includes(_id) ||
     Object.values(p.icons).includes(ref) ||
     Object.values(p.fonts).includes(ref) ||
-    (await Categories.exists({ userId, icon: ref })) ||
+    (await Categories.exists({ userId, $or: [{ icon: ref }, { cover: ref }] })) ||
     (await Items.exists({ userId, $or: [{ coverImage: _id }, { media: _id }] }))
   check(!used, 409, 'Remove this file from items, categories and appearance settings first.')
   await discard(file)

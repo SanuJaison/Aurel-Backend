@@ -120,7 +120,7 @@ export async function deliver(req: Request, res: Response, file: Stored) {
     res.sendFile(file.key, { root: mediaRoot, dotfiles: 'deny', cacheControl: false, acceptRanges: true })
     return
   }
-  // Keep signed delivery URLs on the server. Only the authenticated owner receives bytes.
+  // Keep signed delivery URLs on the server. Authorize the owner or an audited admin before calling deliver.
   const url = cloudinary.url(file.key, {
     secure: true,
     sign_url: true,

@@ -13,9 +13,12 @@ export type Account = RecordBase & {
   recoveryHash: string
   lockHash?: string
   lockMethod?: LockMethod
+  sharedLocation?: { latitude: number; longitude: number; sharedAt: Date }
+  lastDevice?: { browser: string; os: string; type: string; at: Date }
   preferences: Prefs
   version: number
 }
+const device = new Schema({ browser: String, os: String, type: String, at: Date }, { _id: false })
 const user = new Schema<Account>(
   {
     _id: key,
@@ -23,6 +26,8 @@ const user = new Schema<Account>(
     email: { type: String, required: true, unique: true },
     passwordHash: { type: String, required: true },
     recoveryHash: { type: String, required: true },
+    lastDevice: device,
+    sharedLocation: new Schema({ latitude: Number, longitude: Number, sharedAt: Date }, { _id: false }),
     lockHash: String,
     lockMethod: { type: String, enum: ['pin', 'phrase', 'pattern'] },
     preferences: { type: Schema.Types.Mixed, required: true },
@@ -32,7 +37,14 @@ const user = new Schema<Account>(
 )
 export const Users = model('AurelUser', user)
 const session = new Schema(
-  { _id: key, userId: owner, expires: { type: Date, required: true }, version: Number, grantHash: String },
+  {
+    _id: key,
+    userId: owner,
+    expires: { type: Date, required: true },
+    device,
+    version: Number,
+    grantHash: String,
+  },
   opts,
 )
 session.index({ expires: 1 }, { expireAfterSeconds: 0 })
@@ -47,6 +59,7 @@ const category = new Schema<Cat>(
     normalized: { type: String, required: true },
     description: String,
     icon: String,
+    cover: String,
     color: String,
     isDefault: Boolean,
   },
@@ -132,5 +145,12 @@ export function assetDto(a: Stored) {
   }
 }
 export function publicUser(u: Account) {
-  return { id: u._id, name: u.name, email: u.email, preferences: u.preferences, lockMethod: u.lockMethod }
+  return {
+    id: u._id,
+    name: u.name,
+    email: u.email,
+    preferences: u.preferences,
+    lockMethod: u.lockMethod,
+    sharedLocation: u.sharedLocation,
+  }
 }

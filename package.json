@@ -7,8 +7,9 @@
     "dev": "nodemon --watch src --watch shared --watch .env --ext ts,env --exec tsx src/server.ts",
     "start": "tsx src/server.ts",
     "build": "tsc --noEmit",
+    "test:installed": "node --import tsx test/installed.mjs",
     "test:browser": "node --import tsx test/browser.mjs && node --import tsx test/feedback.mjs",
-    "test": "tsx --test test/api.test.ts test/render.test.ts"
+    "test": "tsx --test test/api.test.ts test/render.test.ts test/admin.test.ts"
   },
   "dependencies": {
     "@aurel/shared": "file:./shared",

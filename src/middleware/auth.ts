@@ -19,6 +19,43 @@ const cookie = { httpOnly: true, sameSite: 'strict' as const, secure: production
 export const lockedState = (user: Account) => ({ locked: true, method: user.lockMethod ?? null })
 export const newGrant = () => randomBytes(32).toString('base64url')
 export const digest = (grant: string) => createHash('sha256').update(grant).digest('hex')
+// Store coarse device labels, not the raw user agent, IP address or a fingerprint.
+export function deviceOf(req: Request) {
+  const ua = req.get('User-Agent') || ''
+  const os = /iPhone|iPad|iPod/.test(ua)
+    ? 'iOS'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /Windows/.test(ua)
+        ? 'Windows'
+        : /CrOS/.test(ua)
+          ? 'ChromeOS'
+          : /Macintosh/.test(ua)
+            ? 'macOS'
+            : /Linux/.test(ua)
+              ? 'Linux'
+              : 'Unknown'
+  const browser = /Edg/.test(ua)
+    ? 'Edge'
+    : /OPR/.test(ua)
+      ? 'Opera'
+      : /Firefox|FxiOS/.test(ua)
+        ? 'Firefox'
+        : /Chrome|CriOS/.test(ua)
+          ? 'Chrome'
+          : /Safari/.test(ua)
+            ? 'Safari'
+            : 'Unknown'
+  const type =
+    /iPad|Tablet/.test(ua) || (os === 'Android' && !/Mobile/.test(ua))
+      ? 'Tablet'
+      : /Mobile|iPhone/.test(ua)
+        ? 'Phone'
+        : os === 'Unknown'
+          ? 'Unknown'
+          : 'Desktop'
+  return { type, os, browser, at: new Date() }
+}
 export async function issue(
   req: Request,
   res: Response,
@@ -28,7 +65,10 @@ export async function issue(
   unlocked = false,
 ) {
   const grant = unlocked && user.lockHash ? newGrant() : undefined
+  const device = deviceOf(req)
+  await Users.updateOne({ _id: user._id }, { $set: { lastDevice: device } })
   const s = await Sessions.create({
+    device,
     userId: user._id,
     version: user.version,
     grantHash: grant ? digest(grant) : undefined,

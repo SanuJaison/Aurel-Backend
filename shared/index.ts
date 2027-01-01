@@ -97,7 +97,14 @@ export const lockSetup = z
       issue('Connect at least 5 different dots.')
     if (secret !== confirm) issue('The two entries don’t match.')
   })
-export const categorySchema = z.object({ name: label, description: text, icon: asset, color })
+export const coverPhotos = [
+  'cinema', 'television', 'tokyo', 'travel', 'stay', 'craft',
+  'dining', 'goals', 'concert', 'summit', 'misc', 'forest',
+] as const
+export const categorySchema = z.object({
+  name: label, description: text, icon: asset, color,
+  cover: z.union([z.enum(coverPhotos), z.literal('none'), z.string().regex(/^asset:[a-f0-9]{24}$/)]).optional(),
+})
 export const mediaSchema = z.object({
   name: label.or(z.string().min(1).max(255)),
   kind: z.enum(['image', 'video', 'font', 'audio']),
@@ -200,7 +207,7 @@ export const itemSchema = z.object({
   currency: label,
   media: z.array(id).max(200),
   coverImage: maybeId,
-  cover: z.number().int().min(-1).max(7),
+  cover: z.number().int().min(-2).max(7 + coverPhotos.length),
   referenceLinks: z.array(linkSchema).max(100),
   fields: z.array(z.object({ name: label, value: text })).max(100),
 })
@@ -214,7 +221,7 @@ export type Category = z.infer<typeof categorySchema> & {
   completed: number
   isDefault: boolean
 }
-export type User = { id: string; name: string; email: string; preferences: Prefs; lockMethod: LockMethod }
+export type User = { id: string; name: string; email: string; preferences: Prefs; lockMethod: LockMethod; sharedLocation?: { latitude: number; longitude: number; sharedAt: string } }
 export type Summary = {
   total: number
   finished: number

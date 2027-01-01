@@ -34,7 +34,7 @@ journal.get('/categories', async (req, res) => {
 async function category(req: Request, res: Response) {
   const userId = req.owner._id
   const data = categorySchema.parse(req.body)
-  await requireAssets(userId, [iconId(data.icon)], 'image')
+  await requireAssets(userId, [iconId(data.icon), iconId(data.cover || '')], 'image')
   const values = { ...data, normalized: data.name.normalize('NFKC').toLowerCase() }
   const created = req.method === 'POST'
   const doc = created
