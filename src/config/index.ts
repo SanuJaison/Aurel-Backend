@@ -8,10 +8,10 @@ if (!test) config({ path: resolve(root, '.env'), quiet: true })
 const schema = z.object({
   MONGODB_URI: z.string().trim().default(''),
   JWT_SECRET: z.string().min(32),
-  MEDIA_STORAGE: z.enum(['local', 'cloudinary']).default('local'),
-  CLOUDINARY_CLOUD_NAME: z.string().optional(),
-  CLOUDINARY_API_KEY: z.string().optional(),
-  CLOUDINARY_API_SECRET: z.string().optional(),
+  MEDIA_STORAGE: z.enum(['local', 'cloudinary']).optional(),
+  CLOUDINARY_CLOUD_NAME: z.string().trim().optional(),
+  CLOUDINARY_API_KEY: z.string().trim().optional(),
+  CLOUDINARY_API_SECRET: z.string().trim().optional(),
   STORAGE_DIR: z.string().trim().default(''),
   PORT: z.coerce.number().int().min(1).max(65535).default(4100),
   WEB_ORIGIN: z.string().trim().default(''),
@@ -32,12 +32,15 @@ export function readSettings(env: NodeJS.ProcessEnv) {
       throw Error('WEB_ORIGIN must contain only the frontend origin.')
     config.WEB_ORIGIN = url.origin
   }
-  const cloudinaryReady = Boolean(
-    config.CLOUDINARY_CLOUD_NAME && config.CLOUDINARY_API_KEY && config.CLOUDINARY_API_SECRET,
-  )
-  if (config.MEDIA_STORAGE === 'cloudinary' && !cloudinaryReady) throw Error('Missing Cloudinary settings.')
+  const credentials = [config.CLOUDINARY_CLOUD_NAME, config.CLOUDINARY_API_KEY, config.CLOUDINARY_API_SECRET]
+  const cloudinaryReady = credentials.every(Boolean)
+  // A partial configuration should never silently send new uploads to disk.
+  if (!cloudinaryReady && (credentials.some(Boolean) || config.MEDIA_STORAGE === 'cloudinary'))
+    throw Error('Missing Cloudinary settings. Set the cloud name, API key and API secret together.')
+  const provider: 'cloudinary' | 'local' = config.MEDIA_STORAGE ?? (cloudinaryReady ? 'cloudinary' : 'local')
   return {
     ...config,
+    MEDIA_STORAGE: provider,
     production,
     onRender,
     host: onRender ? '0.0.0.0' : '127.0.0.1',

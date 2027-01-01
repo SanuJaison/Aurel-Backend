@@ -7,7 +7,7 @@ Run `npm run dev` in this folder for Nodemon and TypeScript. Start the [frontend
 1. In Render, choose **New → Blueprint** and connect **SanuJaison/Aurel-Backend** on `main`. The [Blueprint](render.yaml) defines one free web service. Leave the root directory empty. The repository itself is the backend.
 2. Enter `MONGODB_URI` and `WEB_ORIGIN` when prompted. Use your frontend's exact origin, such as `http://localhost:5173` for local Vite. Render generates a separate `JWT_SECRET` and supplies `PORT`. Keep credentials in Render's environment settings.
 3. If Atlas restricts connections, allow the service's [outbound IP ranges](https://render.com/docs/outbound-ip-addresses) in Atlas Network Access. Check `/api/health` for a ready response once connected.
-4. To enable uploads, set `MEDIA_STORAGE=cloudinary` and the three Cloudinary variables listed below together. The rest of the API can run before storage is enabled.
+4. To enable private uploads, set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` together in the Render service's environment. Remove any old `MEDIA_STORAGE=local` override. Local `.env` files stay off GitHub.
 5. For local Vite with the hosted API, set `API_TARGET` to the service's HTTPS origin in the frontend's `.env.local` and restart Vite. For a hosted frontend, proxy `/api/*` through the website, including the path, cookies, origin and range headers. Set `WEB_ORIGIN` to the site's HTTPS origin. Sessions use secure, same-site cookies in production.
 
 For a manual Node web service, use `npm ci --include=dev && npm run build`, `npm start` and health check `/api/health`. Set `NODE_ENV=production`, a random `JWT_SECRET` of at least 32 characters, `MONGODB_URI` and `WEB_ORIGIN`.
@@ -26,9 +26,9 @@ Environment variables take precedence over local `.env` values. For a new local 
 | WEB_ORIGIN | Browser origin allowed for production requests. Local development also permits loopback origins. |
 | MONGODB_URI | Include the desired database name. Required in production. In development a blank value uses the persistent local engine in `.aurel/data`. The first run may need to download the binary. |
 | JWT_SECRET | Signs revocable sessions. Changing it invalidates existing cookies. |
-| MEDIA_STORAGE | Defaults to local storage under `.aurel/uploads`. Files need to stay with the backend even when the database is remote. |
+| MEDIA_STORAGE | Optional override. Leave unset for automatic selection. With all three credentials the API uses Cloudinary. Without credentials local development uses `.aurel/uploads`. A partial configuration stops startup. |
 | STORAGE_DIR | Optional replacement for the local media directory. |
-| CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET | Set MEDIA_STORAGE to cloudinary for authenticated images, videos, notification sounds and fonts. The API checks ownership and streams each file without disclosing its signed URL. |
+| CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET | Backend-only credentials for authenticated images, videos, notification sounds and fonts. The API checks ownership and streams each file without disclosing its signed URL. |
 
 Locally the API binds to loopback. The sibling Vite project reads the port at startup. On Render the API listens on all interfaces using the platform port.
 
