@@ -1,3 +1,4 @@
+import { Receipts } from '../models/sync'
 import mongoose from 'mongoose'
 import { resolve } from 'node:path'
 import { mkdir } from 'node:fs/promises'
@@ -22,6 +23,7 @@ export async function connect() {
   }
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 12000 })
   await Promise.all([
+    Receipts.init(),
     Users.init(),
     Conversations.init(),
     Sessions.init(),

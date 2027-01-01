@@ -49,7 +49,7 @@ export function makeApp() {
   // Vercel and the local Vite server handle this at the frontend. A direct
   // API request must never be assigned the backend server's location.
   app.get('/api/network', (_req, res) => res.json(null))
-  app.get('/api/health', (_req, res) => res.json({ data: { ready: true } }))
+  app.get('/api/health', (_req, res) => res.set('X-Aurel-Sync', '1').json({ data: { ready: true } }))
   app.use('/api', api)
   app.use((_req, _res, next) => next(new HttpError(404, 'Endpoint not found')))
   app.use(handleError)

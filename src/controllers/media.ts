@@ -63,7 +63,7 @@ media.put('/media/:id', limited, canUpload, upload.single('file'), async (req, r
     const replacement = await store(f, old.kind, where.userId)
     const updated = await Assets.findOneAndUpdate(
       { ...where, key: old.key },
-      { $set: replacement },
+      { $set: replacement, $unset: { syncVersion: 1 } },
       { returnDocument: 'after' },
     )
     if (!updated) await discard(replacement)

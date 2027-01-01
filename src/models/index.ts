@@ -169,7 +169,13 @@ for (const index of [
   item.index({ userId: 1, [index]: -1 })
 export const Items = model('AurelItem', item)
 export type Stored = Owned &
-  Omit<Asset, 'id'> & { key: string; provider: 'local' | 'cloudinary'; format: string; resource: string }
+  Omit<Asset, 'id'> & {
+    syncVersion?: string
+    key: string
+    provider: 'local' | 'cloudinary'
+    format: string
+    resource: string
+  }
 const asset = new Schema<Stored>(
   {
     _id: key,
@@ -177,6 +183,7 @@ const asset = new Schema<Stored>(
     kind: { type: String, enum: ['image', 'video', 'font', 'audio'] },
     name: String,
     key: String,
+    syncVersion: String,
     provider: String,
     format: String,
     resource: String,

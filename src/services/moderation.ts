@@ -1,3 +1,4 @@
+import { Receipts } from '../models/sync'
 import { Conversations } from '../models/conversation'
 import { Assets, Users, Items, Categories, Sessions } from '../models'
 import { discard } from './storage'
@@ -61,6 +62,7 @@ export async function moderate(
       if (results.some((r) => r.status === 'rejected')) throw Error('Storage unavailable')
     }
     await Promise.all([
+      Receipts.deleteMany(owner),
       Conversations.deleteMany(owner),
       Items.deleteMany(owner),
       Categories.deleteMany(owner),
