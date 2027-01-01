@@ -11,6 +11,8 @@ export type Account = RecordBase & {
   name: string
   passwordHash: string
   recoveryHash: string
+  adminOnly?: boolean
+  temporaryPassword?: boolean
   lockHash?: string
   lockMethod?: LockMethod
   sharedLocation?: { latitude: number; longitude: number; sharedAt: Date }
@@ -26,6 +28,8 @@ const user = new Schema<Account>(
     email: { type: String, required: true, unique: true },
     passwordHash: { type: String, required: true },
     recoveryHash: { type: String, required: true },
+    adminOnly: Boolean,
+    temporaryPassword: Boolean,
     lastDevice: device,
     sharedLocation: new Schema({ latitude: Number, longitude: Number, sharedAt: Date }, { _id: false }),
     lockHash: String,

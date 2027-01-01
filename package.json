@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "nodemon --watch src --watch shared --watch .env --ext ts,env --exec tsx src/server.ts",
     "start": "tsx src/server.ts",
+    "seed:admin": "tsx src/scripts/seed-admin.ts",
     "build": "tsc --noEmit",
     "test:installed": "node --import tsx test/installed.mjs",
     "test:browser": "node --import tsx test/browser.mjs && node --import tsx test/feedback.mjs",

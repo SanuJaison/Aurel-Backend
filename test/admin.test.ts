@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import request from 'supertest'
+import bcrypt from 'bcrypt'
 import { fixture } from './fixture'
 
 test(
@@ -29,7 +30,8 @@ test(
       return {
         client,
         id: r.body.data.user.id as string,
-        login: { email: credentials.email, password: credentials.password, secret },
+        login: { email: credentials.email, password: credentials.password },
+        secret,
       }
     }
     const admin = request.agent(app).set('X-Aurel', 'admin').set('Origin', origin)
@@ -46,11 +48,12 @@ test(
       .send(a.login)
       .expect(403)
     await admin.post('/api/admin/login').send(b.login).expect(401)
-    await admin
-      .post('/api/admin/login')
-      .send({ ...a.login, secret: '000000' })
-      .expect(401)
-    await admin.post('/api/admin/login').send(a.login).expect(200)
+    const first = await admin.post('/api/admin/login').send(a.login).expect(200)
+    assert.equal(first.body.data.method, 'pin')
+    assert.equal(first.body.data.locked, true)
+    await admin.get('/api/admin/users').expect(423)
+    await admin.post('/api/admin/unlock').send({ secret: '000000' }).expect(403)
+    await admin.post('/api/admin/unlock').send({ secret: a.secret }).expect(200)
     const dir = (await admin.get('/api/admin/users?q=member').expect(200)).body.data
     assert.equal(dir.users, 2)
     assert.equal(dir.rows.length, 1)
@@ -100,7 +103,72 @@ test(
     await admin.post('/api/admin/logout').send({}).expect(204)
     await admin.get(path).expect(401)
     await admin.post('/api/admin/login').send(a.login).expect(200)
+    await admin.post('/api/admin/unlock').send({ secret: a.secret }).expect(200)
     await Users.updateOne({ _id: a.id }, { $inc: { version: 1 } })
     await admin.get(path).expect(401)
+    const { seedAdmin, adminEmail } = await import('../src/services/seed-admin')
+    await assert.rejects(seedAdmin(a.id), /already configured/)
+    const seeded = await seedAdmin('')
+    assert(seeded.password)
+    const identity = await Users.findById(seeded.id).lean()
+    assert(identity?.adminOnly && identity.temporaryPassword && !identity.lockHash)
+    assert.equal(bcrypt.getRounds(identity.passwordHash), 12)
+    assert(await bcrypt.compare(seeded.password, identity.passwordHash))
+    assert.deepEqual(await seedAdmin(seeded.id), { id: seeded.id, password: null })
+    const login = { email: adminEmail, password: seeded.password }
+    settings.ADMIN_USER_ID = seeded.id
+    await request(app).post('/api/auth/login').set('X-Aurel', 'web').send(login).expect(401)
+    const pending = await admin.post('/api/admin/login').send(login).expect(200)
+    assert.equal(pending.body.data.method, null)
+    assert.equal(pending.body.data.locked, true)
+    assert(Date.parse(pending.body.data.expires) <= Date.now() + 300000)
+    await admin.get('/api/admin/users').expect(423)
+    await admin.get(files[0].url).expect(423)
+    await admin.post('/api/admin/security/password').send({}).expect(423)
+    const pin = '191427'
+    const unlocked = await admin
+      .post('/api/admin/unlock')
+      .send({ method: 'pin', secret: pin, confirm: pin })
+      .expect(200)
+    assert(unlocked.body.data.temporaryPassword && !unlocked.body.data.locked)
+    await request(app)
+      .get('/api/admin/users')
+      .set('X-Aurel', 'admin')
+      .set('Cookie', pending.get('Set-Cookie')![0].split(';')[0])
+      .expect(401)
+    assert.equal((await admin.get('/api/admin/users')).body.data.users, 2)
+    await admin.get('/api/admin/users/' + seeded.id).expect(404)
+    await admin
+      .post('/api/admin/security/password')
+      .send({ password: login.password, confirmPassword: login.password })
+      .expect(400)
+    const password = randomUUID()
+    const changed = await admin
+      .post('/api/admin/security/password')
+      .send({ password, confirmPassword: password })
+      .expect(200)
+    assert.equal(changed.body.data.temporaryPassword, false)
+    const phrase = randomUUID()
+    await admin
+      .post('/api/admin/security/lock')
+      .send({ current: pin, method: 'phrase', secret: phrase, confirm: phrase })
+      .expect(200)
+    assert.equal((await admin.post('/api/admin/lock').send({}).expect(200)).body.data.method, 'phrase')
+    await admin.get('/api/admin/activity').expect(423)
+    await admin.post('/api/admin/unlock').send({ secret: phrase }).expect(200)
+    const pattern = '312698'
+    await admin
+      .post('/api/admin/security/lock')
+      .send({ current: phrase, method: 'pattern', secret: pattern, confirm: pattern })
+      .expect(200)
+    await admin.post('/api/admin/logout').send({}).expect(204)
+    await admin.post('/api/admin/login').send(login).expect(401)
+    assert.equal(
+      (await admin.post('/api/admin/login').send({ email: adminEmail, password }).expect(200)).body.data
+        .method,
+      'pattern',
+    )
+    await admin.post('/api/admin/unlock').send({ secret: pattern }).expect(200)
+    await admin.get('/api/admin/users').expect(200)
   },
 )

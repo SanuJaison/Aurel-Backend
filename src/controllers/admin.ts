@@ -1,13 +1,23 @@
-import { Router } from 'express'
+import { Router, type Request, type Response } from 'express'
 import { model, Schema } from 'mongoose'
 import { randomBytes } from 'node:crypto'
 import { rateLimit } from 'express-rate-limit'
 import bcrypt from 'bcrypt'
 import { z } from 'zod'
-import { id } from '@aurel/shared'
-import { login } from '../validators'
+import { id, lockSetup } from '@aurel/shared'
+import { login, renew } from '../validators'
 import { production, settings } from '../config'
-import { Assets, Categories, Items, Sessions, Users, assetDto, dto, publicUser } from '../models'
+import {
+  type Account,
+  Assets,
+  Categories,
+  Items,
+  Sessions,
+  Users,
+  assetDto,
+  dto,
+  publicUser,
+} from '../models'
 import { check, ok, HttpError } from '../middleware/http'
 import { digest } from '../middleware/auth'
 import { deliver } from '../services/storage'
@@ -20,6 +30,9 @@ const AdminSessions = model(
     _id: String,
     userId: String,
     version: Number,
+    verified: { type: Boolean, required: true },
+    attempts: { type: Number, default: 0 },
+    deadline: { type: Date, required: true },
     expires: { type: Date, expires: 0 },
   }),
 )
@@ -43,8 +56,7 @@ const limited = rateLimit({
   standardHeaders: true,
   message: { error: { message: 'Too many attempts. Try again in 15 minutes.' } },
 })
-const credentials = login.extend({ secret: z.string().min(1).max(72) }).strict()
-const invalid = 'Check your administrator credentials and app lock.'
+const invalid = 'Check the administrator email and password.'
 const pageQuery = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   q: z.string().trim().max(100).default(''),
@@ -61,7 +73,7 @@ admin.use((req, res, next) => {
   check(
     settings.ADMIN_USER_ID && (!production || settings.ADMIN_ORIGIN),
     503,
-    'Admin access is not configured.',
+    'Admin sign-in is not configured.',
   )
   const origin = req.get('Origin')
   const allowed = settings.ADMIN_ORIGIN
@@ -77,63 +89,214 @@ admin.use((req, res, next) => {
     check(req.get('X-Aurel') === 'admin', 403, 'Use the admin app.')
   next()
 })
-admin.post('/login', limited, async (req, res) => {
-  const { email, password, secret } = credentials.parse(req.body)
-  const user = await Users.findById(settings.ADMIN_USER_ID).lean()
-  const [signedIn, unlocked] = await Promise.all([
-    bcrypt.compare(password, user?.passwordHash || dummy),
-    bcrypt.compare(secret, user?.lockHash || dummy),
-  ])
-  check(user, 401, invalid)
-  check(user.email === email && user.lockHash && signedIn && unlocked, 401, invalid)
+type Identity = Pick<Account, '_id' | 'version' | 'email' | 'name' | 'lockMethod' | 'temporaryPassword'>
+const pendingTTL = 5 * 60 * 1000
+function sessionKey(req: Request) {
+  const raw = req.headers.cookie?.match(/(?:^|;\s*)aurel_admin=([0-9a-f]{64})(?:;|$)/)?.[1]
+  return raw ? digest(raw) : undefined
+}
+function state(user: Identity, verified: boolean, expires: Date) {
+  return verified
+    ? {
+        locked: false,
+        name: user.name,
+        email: user.email,
+        method: user.lockMethod,
+        temporaryPassword: !!user.temporaryPassword,
+        expires,
+      }
+    : { locked: true, method: user.lockMethod ?? null, expires }
+}
+async function issue(res: Response, user: Identity, verified: boolean, deadline = Date.now() + ttl) {
   const token = randomBytes(32).toString('hex')
-  const expires = new Date(Date.now() + ttl)
-  await audit('Signed in')
-  await AdminSessions.create({ _id: digest(token), userId: user._id, version: user.version, expires })
-  res.cookie('aurel_admin', token, { ...cookie, maxAge: ttl })
-  ok(res, { name: user.name, email: user.email, expires })
+  const expires = new Date(Math.min(deadline, Date.now() + (verified ? ttl : pendingTTL)))
+  await AdminSessions.create({
+    _id: digest(token),
+    userId: user._id,
+    version: user.version,
+    verified,
+    expires,
+    deadline: new Date(deadline),
+  })
+  res.cookie('aurel_admin', token, { ...cookie, expires })
+  ok(res, state(user, verified, expires))
+}
+admin.post('/login', limited, async (req, res) => {
+  const { email, password } = login.strict().parse(req.body)
+  const user = await Users.findById(settings.ADMIN_USER_ID).lean()
+  const validPassword = await bcrypt.compare(password, user?.passwordHash || dummy)
+  check(user, 401, invalid)
+  check(user.email === email && validPassword && Buffer.byteLength(password) <= 72, 401, invalid)
+  check(user.lockHash || user.adminOnly, 403, 'Set your app lock in Aurel before signing in here.')
+  const old = sessionKey(req)
+  if (old) await AdminSessions.deleteOne({ _id: old })
+  await issue(res, user, false)
 })
 
 admin.use(async (req, res, next) => {
-  const raw = req.headers.cookie?.match(/(?:^|;\s*)aurel_admin=([0-9a-f]{64})(?:;|$)/)?.[1]
-  const session = raw
-    ? await AdminSessions.findOne({
-        _id: digest(raw),
-        userId: settings.ADMIN_USER_ID,
-        expires: { $gt: new Date() },
-      }).lean()
-    : null
-  const admin =
+  const key = sessionKey(req)
+  const session =
+    key &&
+    (await AdminSessions.findOne({
+      _id: key,
+      userId: settings.ADMIN_USER_ID,
+      expires: { $gt: new Date() },
+      verified: { $in: [true, false] },
+    }).lean())
+  const user =
     session &&
     (await Users.findOne({
       _id: settings.ADMIN_USER_ID,
       version: session.version,
-      lockHash: { $exists: true },
     })
-      .select('email name')
+      .select('email name lockMethod version temporaryPassword adminOnly')
       .lean())
-  if (!session || !admin) {
+  if (!session || !user || (session.verified && !user.lockMethod)) {
     res.clearCookie('aurel_admin', cookie)
     if (req.path === '/me') return ok(res, null)
     throw new HttpError(401, 'Admin sign-in required.')
   }
-  res.locals.session = session._id
-  res.locals.identity = { name: admin.name, email: admin.email, expires: session.expires }
+  res.locals.session = session
+  res.locals.identity = user
   next()
 })
-admin.get('/me', (_req, res) => ok(res, res.locals.identity))
+admin.get('/me', (_req, res) => {
+  const session = res.locals.session
+  ok(res, state(res.locals.identity, session.verified, session.expires))
+})
 admin.post('/logout', async (_req, res) => {
-  await AdminSessions.deleteOne({ _id: res.locals.session })
+  await AdminSessions.deleteOne({ _id: res.locals.session._id })
   res.clearCookie('aurel_admin', cookie)
-  await audit('Signed out')
+  if (res.locals.session.verified) await audit('Signed out')
   res.sendStatus(204)
+})
+const lockInput = z
+  .string()
+  .min(1)
+  .max(72)
+  .refine((value) => Buffer.byteLength(value) <= 72)
+const expired = 'Sign in again to continue.'
+async function createLock(data: unknown, passwordHash: string) {
+  const { method, secret } = lockSetup.parse(data)
+  check(
+    !(await bcrypt.compare(secret, passwordHash)),
+    400,
+    'Choose a lock different from the sign-in password.',
+  )
+  return { lockMethod: method, lockHash: await bcrypt.hash(secret, 12) }
+}
+async function consumeSession(session: { _id: string; verified: boolean }) {
+  const used = await AdminSessions.deleteOne({
+    _id: session._id,
+    verified: session.verified,
+    expires: { $gt: new Date() },
+  })
+  check(used.deletedCount, 401, expired)
+}
+async function rotateCredentials(
+  session: { _id: string; verified: boolean },
+  user: Identity,
+  patch: Partial<Pick<Account, 'lockHash' | 'lockMethod' | 'passwordHash' | 'temporaryPassword'>>,
+  action: string,
+) {
+  await consumeSession(session)
+  const changed = await Users.findOneAndUpdate(
+    { _id: user._id, version: user.version },
+    { $set: patch, $inc: { version: 1 } },
+    { returnDocument: 'after' },
+  ).lean()
+  check(changed, 401, expired)
+  await Promise.all([
+    AdminSessions.deleteMany({ userId: user._id, version: { $ne: changed.version } }),
+    Sessions.deleteMany({ userId: user._id, version: { $ne: changed.version } }),
+    audit(action),
+  ])
+  return changed
+}
+admin.post('/unlock', limited, async (req, res) => {
+  const session = res.locals.session
+  check(!session.verified, 409, 'Already unlocked.')
+  const pending = await AdminSessions.findOneAndUpdate(
+    { _id: session._id, verified: false, attempts: { $lt: 5 }, expires: { $gt: new Date() } },
+    { $inc: { attempts: 1 } },
+  )
+  check(pending, 401, expired)
+  const user = await Users.findOne({ _id: settings.ADMIN_USER_ID, version: session.version }).lean()
+  check(user, 401, expired)
+  let identity = user
+  if (!user.lockHash) {
+    check(user.adminOnly, 403, expired)
+    const lock = await createLock(req.body, user.passwordHash)
+    identity = await rotateCredentials(session, user, lock, 'Set up app lock')
+  } else {
+    const { secret } = z.strictObject({ secret: lockInput }).parse(req.body)
+    check(await bcrypt.compare(secret, user.lockHash), 403, 'Incorrect app lock. Try again.')
+    await consumeSession(session)
+  }
+  await audit('Signed in')
+  await issue(res, identity, true, session.deadline.getTime())
+})
+// A password-only cookie is restricted to setup, verification and sign-out.
+admin.use((_req, res, next) => {
+  check(res.locals.session.verified, 423, 'Complete your app lock first.')
+  next()
+})
+admin.post('/lock', async (_req, res) => {
+  const current = res.locals.session
+  await consumeSession(current)
+  await issue(res, res.locals.identity, false, current.deadline.getTime())
+})
+admin.post('/security/password', limited, async (req, res) => {
+  const { password } = renew.parse(req.body)
+  const user = await Users.findOne({
+    _id: settings.ADMIN_USER_ID,
+    version: res.locals.session.version,
+  }).lean()
+  check(user, 401, expired)
+  check(
+    !(await bcrypt.compare(password, user.passwordHash)),
+    400,
+    'New password cannot be the same as the current password.',
+  )
+  check(
+    user.lockHash && !(await bcrypt.compare(password, user.lockHash)),
+    400,
+    'Choose a password different from your app lock.',
+  )
+  const changed = await rotateCredentials(
+    res.locals.session,
+    user,
+    { passwordHash: await bcrypt.hash(password, 12), temporaryPassword: false },
+    'Changed password',
+  )
+  await issue(res, changed, true, res.locals.session.deadline.getTime())
+})
+admin.post('/security/lock', limited, async (req, res) => {
+  const current = lockInput.parse(req.body?.current)
+  const user = await Users.findOne({
+    _id: settings.ADMIN_USER_ID,
+    version: res.locals.session.version,
+  }).lean()
+  check(user, 401, expired)
+  check(
+    user.lockHash && (await bcrypt.compare(current, user.lockHash)),
+    403,
+    'Incorrect current app lock.',
+  )
+  const lock = await createLock(req.body, user.passwordHash)
+  const changed = await rotateCredentials(res.locals.session, user, lock, 'Changed app lock')
+  await issue(res, changed, true, res.locals.session.deadline.getTime())
 })
 admin.get('/users', async (req, res) => {
   const { page, q } = pageQuery.parse(req.query)
   const term = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const members = { adminOnly: { $ne: true } }
   const filter = q
-    ? { $or: ['name', 'email', '_id'].map((key) => ({ [key]: { $regex: term, $options: 'i' } })) }
-    : {}
+    ? {
+        ...members,
+        $or: ['name', 'email', '_id'].map((key) => ({ [key]: { $regex: term, $options: 'i' } })),
+      }
+    : members
   const [rows, total, users, items, media] = await Promise.all([
     Users.find(filter)
       .select(fields)
@@ -142,7 +305,7 @@ admin.get('/users', async (req, res) => {
       .limit(limit)
       .lean(),
     Users.countDocuments(filter),
-    Users.countDocuments(),
+    Users.countDocuments(members),
     Items.countDocuments(),
     Assets.countDocuments(),
   ])
@@ -151,7 +314,7 @@ admin.get('/users', async (req, res) => {
 })
 admin.get('/users/:id', async (req, res) => {
   const userId = id.parse(req.params.id)
-  const user = await Users.findById(userId)
+  const user = await Users.findOne({ _id: userId, adminOnly: { $ne: true } })
     .select(fields + ' preferences lockMethod')
     .lean()
   check(user)

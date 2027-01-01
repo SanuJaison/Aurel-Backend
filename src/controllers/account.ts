@@ -87,14 +87,14 @@ entry.post('/auth/register', limited, async (req, res) => {
 })
 entry.post('/auth/login', limited, async (req, res) => {
   const input = login.parse(req.body)
-  const user = await Users.findOne({ email: input.email }).lean()
+  const user = await Users.findOne({ email: input.email, adminOnly: { $ne: true } }).lean()
   const match = await bcrypt.compare(input.password, user?.passwordHash || dummy)
   check(match && user, 401, invalid)
   await issue(req, res, user!)
 })
 entry.post(['/auth/reset', '/auth/recover'], limited, async (req, res) => {
   const input = recovery.parse(req.body)
-  const user = await Users.findOne({ email: input.email }).lean()
+  const user = await Users.findOne({ email: input.email, adminOnly: { $ne: true } }).lean()
   const valid = await bcrypt.compare(input.code, user?.recoveryHash || dummy)
   check(valid && user, 400, 'The email or recovery code is incorrect.')
   await requireNewPassword(input.password, user!.passwordHash)

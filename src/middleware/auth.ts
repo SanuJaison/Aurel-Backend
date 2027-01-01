@@ -117,7 +117,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       expires: { $gt: new Date() },
     }).lean()
     if (session) {
-      const user = await Users.findOne({ _id: token.sub, version: session.version }).lean()
+      const user = await Users.findOne({ _id: token.sub, version: session.version, adminOnly: { $ne: true } }).lean()
       if (user) {
         req.owner = { ...user, preferences: preferencesSchema.parse(user.preferences) }
         req.sessionId = token.sid

@@ -10,7 +10,7 @@ import { lockChecks } from './browser-lock.mjs'
 
 const { app, stop } = await fixture()
 const { settings } = await import('../src/config/index.ts')
-const { Users } = await import('../src/models/index.ts')
+const { seedAdmin, adminEmail } = await import('../src/services/seed-admin.ts')
 const servers = []
 async function serve(name) {
   const dir = resolve('../' + name + '/dist')
@@ -121,16 +121,71 @@ try {
   console.log('PWA offline reload, private media, location consent, covers and leap dates passed')
   if (existsSync('../admin/dist/index.html')) {
     const admin = await serve('admin')
-    const user = await Users.findOne({ email }).lean()
+    const user = await seedAdmin('')
     settings.ADMIN_ORIGIN = admin
-    settings.ADMIN_USER_ID = user._id
-    page = await browser.newPage({ viewport: { width: 1320, height: 888 }, reducedMotion: 'reduce' })
+    settings.ADMIN_USER_ID = user.id
+    const adminContext = await browser.newContext({
+      viewport: { width: 1320, height: 888 },
+      reducedMotion: 'reduce',
+    })
+    page = await adminContext.newPage()
     page.setDefaultTimeout(11000)
     await page.goto(admin)
-    await loc('[name=email]').fill(email)
-    await loc('[name=password]').fill(password)
-    await loc('[name=secret]').fill('238651')
+    await loc('[name=email]').fill(adminEmail)
+    await loc('[name=password]').fill(user.password)
+    assert.equal(await loc('[name=secret]').count(), 0)
     await click('Sign in')
+    await button('PIN').waitFor()
+    await click('Passphrase')
+    await loc('[name=confirm]').waitFor()
+    await click('PIN')
+    await snap('admin-choose')
+    await click('Pattern')
+    await page.setViewportSize({ width: 375, height: 820 })
+    await snap('admin-pattern')
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    const pattern = async () => {
+      for (const n of '14789') await click('Dot ' + n)
+    }
+    await pattern()
+    await click('Continue')
+    await pattern()
+    await click('Set app lock')
+    await click('Change password')
+    await snap('admin-security')
+    const replacement = randomUUID()
+    await loc('[name=password]').fill(replacement)
+    await loc('[name=confirmPassword]').fill(replacement)
+    await click('Change password')
+    await page.getByText(/Password changed/).waitFor()
+    await click('PIN')
+    await pattern()
+    await loc('[name=secret]').fill('238651')
+    await loc('[name=confirm]').fill('238651')
+    await click('Save app lock')
+    await page.getByText(/App lock changed/).waitFor()
+    await page.reload()
+    await loc('[name=secret]').fill('238651')
+    await click('Unlock')
+    await loc('.person').first().waitFor()
+    const other = await adminContext.newPage()
+    await other.goto(admin)
+    await button('Sign in').waitFor()
+    assert.equal(await loc('.person').count(), 0)
+    await other.close()
+    await page.reload()
+    await loc('[name=secret]').fill('238651')
+    await click('Unlock')
+    await click('Lock now')
+    await loc('[name=secret]').fill('238651')
+    await click('Unlock')
+    await click('Sign out')
+    await loc('[name=email]').fill(adminEmail)
+    await loc('[name=password]').fill(replacement)
+    await click('Sign in')
+    await loc('[name=secret]').fill('238651')
+    await click('Unlock')
+    await page.setViewportSize({ width: 1320, height: 888 })
     await loc('.person').first().click()
     await page.getByText(/13\.1°/).waitFor()
     await snap('admin-profile')
@@ -148,7 +203,9 @@ try {
     await page.getByText('Opened file').first().waitFor()
     await click('Sign out')
     await button('Sign in').waitFor()
-    console.log('Admin authentication, profile, entries, media, log, mobile and sign out passed')
+    console.log(
+      'Admin setup, pattern, PIN, password change, relock, profile, entries, media, log, mobile and sign out passed',
+    )
   }
 } catch (e) {
   if (page) await snap('installed-failure').catch(() => {})
