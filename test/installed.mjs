@@ -6,23 +6,20 @@ import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import express from 'express'
 import { fixture } from './fixture.ts'
-import { lockChecks } from './browser-lock.mjs'
+import { lockChecks, drawToUnlock } from './browser-lock.mjs'
 
 const { app, stop } = await fixture()
 const { settings } = await import('../src/config/index.ts')
 const { seedAdmin, adminEmail } = await import('../src/services/seed-admin.ts')
 const servers = []
-let releaseEstimate
-const slowEstimate = new Promise((resolve) => {
-  releaseEstimate = resolve
-})
+let estimates = 0
 const { Users } = await import('../src/models/index.ts')
 async function serve(name) {
   const dir = resolve('../' + name + '/dist')
   const host = express()
   if (name === 'frontend') {
     host.get('/api/network', async (_req, res) => {
-      await slowEstimate
+      estimates++
       res.json({ city: 'Example City', region: 'KL', country: 'IN' })
     })
   }
@@ -81,13 +78,9 @@ try {
   await click('Create account')
   await click('I saved my code')
   await lock.setup()
-  for (let i = 0; i < 50 && !(await Users.exists({ email, 'lastDevice.display': { $exists: true } })); i++)
-    await page.waitForTimeout(100)
-  assert(
-    await Users.exists({ email, 'lastDevice.display': { $exists: true } }),
-    'Device reporting waited for the network',
-  )
-  releaseEstimate()
+  await button('Lock now').waitFor()
+  assert.equal(estimates, 0)
+  assert.equal(await Users.exists({ email, 'lastDevice.display': { $exists: true } }), null)
   await click('Categories')
   await page.waitForFunction(() => document.querySelectorAll('.category-photo > img').length === 11)
   await snap('categories-new')
@@ -132,11 +125,9 @@ try {
     await loc('dialog[aria-label="Conversation"] button[aria-label="Close"]').click()
   }
   const memberPage = page
-  await ctx.grantPermissions(['geolocation'], { origin: site })
-  await ctx.setGeolocation({ latitude: 13.123, longitude: 72.349 })
-  await click('Share approximate location')
-  await click('Share once')
-  await button('Remove location').waitFor()
+  assert.equal(await loc('.privacy-panel').count(),0)
+  assert.equal(await button('Share approximate location').count(),0)
+  assert.equal(estimates,0)
   await ctx.setOffline(true)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page
@@ -147,8 +138,8 @@ try {
   await ctx.setOffline(false)
   await page.reload()
   await lock.unlock()
-  await button('Remove location').waitFor()
-  console.log('PWA offline reload, private media, location consent, covers and leap dates passed')
+  await button('Change app lock').waitFor()
+  console.log('PWA offline reload, private media, optional reporting removed, covers and leap dates passed')
   if (existsSync('../admin/dist/index.html')) {
     const admin = await serve('admin')
     const user = await seedAdmin('')
@@ -199,6 +190,9 @@ try {
     await click('Continue')
     await pattern()
     await click('Set app lock')
+    await click('Lock now')
+    await button('Dot 1').waitFor()
+    await drawToUnlock(page,'.dots')
     await click('Change password')
     await snap('admin-security')
     const replacement = randomUUID()
@@ -244,16 +238,14 @@ try {
     await other.getByRole('button', { name: 'Sign in', exact: true }).first().waitFor()
     assert.equal(await other.locator('.person').count(), 0)
     await other.close()
-    await loc('[name=secret]').fill('238651')
     await checkVisibility('secret', 'PIN')
-    await click('Unlock')
+    await loc('[name=secret]').fill('238651')
     await click('Open menu')
     await click('Sign out')
     await loc('[name=email]').fill(adminEmail)
     await loc('[name=password]').fill(replacement)
     await click('Sign in')
     await loc('[name=secret]').fill('238651')
-    await click('Unlock')
     await page.setViewportSize({ width: 1320, height: 888 })
     await loc('.person').first().waitFor()
     await snap('console-overview')
@@ -276,9 +268,9 @@ try {
         'Dashboard overflow at ' + width,
       )
     }
-    await loc('.location').filter({ hasText: 'Example City, KL, India' }).waitFor()
+    assert.equal(await loc('.location').filter({hasText:'Example City'}).count(),0)
     await loc('.device-toggle').filter({ hasText: 'Chrome' }).waitFor()
-    await loc('.report').filter({ hasText: 'Screen' }).waitFor()
+    assert.doesNotMatch(await loc('.report').innerText(),/Example City/)
     await loc('.usage').filter({ hasText: 'Storage used' }).waitFor()
     await snap('console-users-light')
     assert.match(await loc('.records').evaluate((el) => getComputedStyle(el).backdropFilter), /blur\(/)
@@ -300,7 +292,7 @@ try {
     await snap('console-unreported')
     await page.unroute(usersRoute)
     await click('Refresh')
-    await loc('.report').filter({ hasText: 'Example City' }).waitFor()
+    await loc('.report').filter({ hasText: 'Chrome' }).waitFor()
     await click('Hide device and location for Ari Fields')
     assert.equal(await loc('.report').count(), 0)
     await click('Show device and location for Ari Fields')
@@ -313,6 +305,8 @@ try {
     await click('Delete')
     assert(await button('Delete account').isDisabled())
     await click('Cancel')
+    // With no extra device details, System follows the viewer’s current OS mode.
+    await page.emulateMedia({colorScheme:'dark'})
     await loc('.chev').first().click()
     const frame = page.frameLocator('iframe')
     const inSpace = (name) => frame.getByRole('button', { name, exact: true }).first()
@@ -336,7 +330,7 @@ try {
     assert.equal(await inSpace('Replace').count(), 0)
     await page.keyboard.press('Escape')
     await click('Account details')
-    await page.getByText(/13\.1°/).waitFor()
+    assert.equal(await Users.exists({email, sharedLocation:{$ne:null}}),null)
     await snap('admin-profile')
     await click('Bucket list 1')
     await page.getByText('Film festival').first().click()

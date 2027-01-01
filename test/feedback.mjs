@@ -1,5 +1,5 @@
 import { fixture } from './fixture.ts'
-import { lockChecks } from './browser-lock.mjs'
+import { lockChecks, drawToUnlock } from './browser-lock.mjs'
 import { chromium } from 'playwright-core'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -85,8 +85,7 @@ try {
       .first()
       .evaluate((el) => getComputedStyle(el).backdropFilter)
   assert.match(await blur('.welcome-card'), /blur\(30px\)/)
-  await loc('.privacy-note summary').click()
-  await loc('.privacy-note details p').waitFor()
+  await loc('.privacy-note').filter({hasText:'Aurel admins'}).waitFor()
   await click('Next background')
   const scene = (name) => loc('.scene img[data-active="true"][src$="' + name + '.webp"]')
   await scene('forest').waitFor()
@@ -217,6 +216,7 @@ try {
   const washes = new Set()
   for (const name of ['Crimson', 'Iris', 'Lagoon', 'Citron']) {
     await click(name)
+    if (name==='Iris') await snap('iris-dark')
     washes.add(await page.evaluate(() => getComputedStyle(document.body, '::after').backgroundImage))
   }
   assert.equal(washes.size, 4)
@@ -227,6 +227,9 @@ try {
   assert.equal((await saved()).mode, 'system')
   await click('Light')
   await click('Rose')
+  const selection = await page.locator('nav .selected').first().evaluate(e=>getComputedStyle(e).backgroundImage)
+  assert.match(selection,/gradient/)
+  assert(!selection.includes('255, 255, 255'), 'Selected fill should follow Rose')
   assert.equal(await page.getAttribute('html', 'data-theme'), 'light')
   assert.equal((await saved()).mode, 'system')
   await click('Save changes')
@@ -384,10 +387,38 @@ try {
   await snap('pattern-lock')
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.equal(await loc('.layout').count(), 0)
-  await pattern()
-  await click('Unlock')
+  let unlocks=0
+  page.on('request',req=>{if(req.url().endsWith('/auth/unlock')) unlocks++})
+  await drawToUnlock(page,'.pattern',[1,7])
+  await page.waitForTimeout(350)
+  assert.equal(unlocks,0)
+  await drawToUnlock(page,'.pattern',[1,3,9])
+  await page.getByText(/Incorrect app lock/).waitFor()
+  assert.equal(unlocks,1)
+  await drawToUnlock(page,'.pattern')
   await role('Change app lock').waitFor()
-  console.log('Mobile pattern setup, manual lock and unlock passed')
+  assert.equal(unlocks,2)
+  await click('Change app lock')
+  await pattern()
+  await dialogButton('Continue').click()
+  await dialogButton('Passphrase').click()
+  const phrase=randomUUID()
+  await input('New Passphrase').fill(phrase)
+  await dialogButton('Continue').click()
+  await input('Confirm Passphrase').fill(phrase)
+  await dialogButton('Change app lock').click()
+  await loc('dialog').waitFor({state:'hidden'})
+  await page.setViewportSize({width:1370,height:870})
+  await click('Lock now')
+  await input('Passphrase').fill(phrase.slice(0,5))
+  await page.waitForTimeout(1100)
+  assert.equal(unlocks,2)
+  await input('Passphrase').fill(phrase.slice(0,9))
+  await page.waitForTimeout(180)
+  await input('Passphrase').fill(phrase)
+  await role('Change app lock').waitFor()
+  assert.equal(unlocks,3)
+  console.log('Automatic PIN, pattern and passphrase checks, short inputs and wrong-pattern retry passed')
   assert.equal(errors.length, 0)
   console.log('All browser checks passed')
 } catch (e) {

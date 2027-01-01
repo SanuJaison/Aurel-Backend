@@ -406,6 +406,7 @@ try {
   await click('Categories')
   const grips = loc('.catgrid .grip')
   const names = (list) => list.evaluateAll((grips) => grips.map((g) => g.getAttribute('aria-label')))
+  await grips.nth(10).waitFor({ state: 'attached' })
   const initialCategories = await names(grips)
   const swapped = [initialCategories[1], initialCategories[0], ...initialCategories.slice(2)]
   const a = await grips.nth(0).boundingBox(),

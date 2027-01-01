@@ -27,8 +27,20 @@ export function lockChecks(page) {
       assert.equal(await page.locator('.layout').count(), 0)
       assert.equal(await page.evaluate(async () => (await fetch('/api/items')).status), 423)
       await input('PIN').fill(pin)
-      await button('Unlock').click()
+      assert.equal(await button('Unlock').count(), 0)
       await button('Lock now').waitFor()
     },
   }
+}
+
+export async function drawToUnlock(page, selector, ids=[1,7,9]) {
+  const grid=page.locator(selector)
+  await grid.scrollIntoViewIfNeeded()
+  const box=await grid.boundingBox()
+  const point=id=>page.mouse.move(box.x+(0.5+(id-1)%3)*box.width/3,box.y+(0.5+Math.floor((id-1)/3))*box.height/3)
+  await point(ids[0])
+  await page.mouse.down()
+  for (const id of ids.slice(1)) await point(id)
+  assert.equal(await page.getByRole('button',{name:'Unlock',exact:true}).count(),0)
+  await page.mouse.up()
 }
