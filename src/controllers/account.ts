@@ -3,7 +3,7 @@ import bcrypt from 'bcrypt'
 import { Router, type Request } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import {
-  coverPhotos,
+  defaultCover,
   defaults,
   preferencesSchema,
   registration,
@@ -69,7 +69,7 @@ entry.post('/auth/register', limited, async (req, res) => {
   try {
     await Categories.insertMany(
       defaults.map(([name, icon, color], i) => ({
-        cover: coverPhotos[i],
+        cover: defaultCover(i),
         name,
         icon,
         color,
@@ -101,12 +101,16 @@ entry.post(['/auth/reset', '/auth/recover'], limited, async (req, res) => {
   check(!user!.bannedAt && !user!.deletingAt, 403, 'This account is suspended.')
   await requireNewPassword(input.password, user!.passwordHash)
   const next = code()
+  const [passwordHash, recoveryHash] = await Promise.all([
+    bcrypt.hash(input.password, 12),
+    bcrypt.hash(next, 12),
+  ])
   const updated = await Users.findOneAndUpdate(
     { _id: user!._id, recoveryHash: user!.recoveryHash, bannedAt: null, deletingAt: null },
     {
       $set: {
-        passwordHash: await bcrypt.hash(input.password, 12),
-        recoveryHash: await bcrypt.hash(next, 12),
+        passwordHash,
+        recoveryHash,
       },
       $unset: { lockHash: 1, lockMethod: 1 },
       $inc: { version: 1 },
@@ -172,15 +176,27 @@ session.post('/auth/unlock', attempts, async (req, res) => {
   const grant = newGrant()
   const reload = newGrant()
   const device = deviceOf(req)
-  const result = await Sessions.updateOne(
-    { _id: req.sessionId, userId: req.owner._id, version: req.owner.version },
-    {
-      $set: { device },
-      $push: { tabs: { $each: [{ grantHash: digest(grant), reloadHash: digest(reload) }], $slice: -12 } },
-    },
-  )
+  const [result] = await Promise.all([
+    Sessions.updateOne(
+      {
+        _id: req.sessionId,
+        userId: req.owner._id,
+        version: req.owner.version,
+        expires: { $gt: new Date() },
+      },
+      {
+        $set: { device },
+        $push: {
+          tabs: { $each: [{ grantHash: digest(grant), reloadHash: digest(reload) }], $slice: -12 },
+        },
+      },
+    ),
+    Users.updateOne(
+      { _id: req.owner._id, version: req.owner.version },
+      { $set: { lastDevice: device } },
+    ),
+  ])
   check(result.matchedCount, 401, 'Sign in again to continue.')
-  await Users.updateOne({ _id: req.owner._id }, { $set: { lastDevice: device } })
   ok(res, { user: publicUser(req.owner), grant, reload })
 })
 session.put('/auth/lock', attempts, async (req, res) => {
@@ -264,13 +280,17 @@ account.put(['/auth/password', '/auth/code'], limited, async (req, res) => {
       )
   } else await verify(req, current.parse(req.body).currentPassword)
   const next = code()
+  const [recoveryHash, passwordHash] = await Promise.all([
+    bcrypt.hash(next, 12),
+    change ? bcrypt.hash(change.password, 12) : undefined,
+  ])
   const updated = await Users.findOneAndUpdate(
     { _id: req.owner._id, version: req.owner.version },
     {
       $inc: { version: 1 },
       $set: {
-        recoveryHash: await bcrypt.hash(next, 12),
-        ...(change ? { passwordHash: await bcrypt.hash(change.password, 12) } : {}),
+        recoveryHash,
+        ...(change ? { passwordHash } : {}),
       },
     },
     { returnDocument: 'after' },

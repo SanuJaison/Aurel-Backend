@@ -122,30 +122,32 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     }
   }
   if (token?.sub && typeof token.sid === 'string') {
-    const session = await Sessions.findOne({
-      _id: token.sid,
-      userId: token.sub,
-      expires: { $gt: new Date() },
-    }).lean()
-    if (session) {
-      const user = await Users.findOne({
+    const [session, user] = await Promise.all([
+      Sessions.findOne({
+        _id: token.sid,
+        userId: token.sub,
+        expires: { $gt: new Date() },
+      })
+        .select('version grantHash tabs.grantHash')
+        .lean(),
+      Users.findOne({
         _id: token.sub,
-        version: session.version,
         adminOnly: { $ne: true },
         bannedAt: null,
         deletingAt: null,
-      }).lean()
-      if (user) {
-        req.owner = { ...user, preferences: preferencesSchema.parse(user.preferences) }
-        req.sessionId = token.sid
-        const grant = req.get('X-Aurel-Unlock')
-        const hash = grant && digest(grant)
-        req.unlocked = Boolean(
-          user.lockHash && hash &&
-          (session.grantHash === hash || session.tabs?.some((tab) => tab.grantHash === hash)),
-        )
-        return next()
-      }
+      }).lean(),
+    ])
+    if (user && session && user.version === session.version) {
+      req.owner = { ...user, preferences: preferencesSchema.parse(user.preferences) }
+      req.sessionId = token.sid
+      const grant = req.get('X-Aurel-Unlock')
+      const hash = grant && digest(grant)
+      req.unlocked = Boolean(
+        user.lockHash &&
+        hash &&
+        (session.grantHash === hash || session.tabs?.some((tab) => tab.grantHash === hash)),
+      )
+      return next()
     }
   }
   if (req.path === '/auth/me' && req.method === 'GET') {

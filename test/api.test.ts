@@ -45,6 +45,19 @@ test(
     await request(app).post('/api/auth/login').send(account).expect(403)
     const cats: Category[] = (await a.get('/api/categories').expect(200)).body.data
     assert.equal(cats.length, 11)
+    assert.equal(cats.find((c) => c.name === 'Anime to Watch')?.cover, 'anime')
+    await a.put('/api/auth/preferences').send({ design: 'unknown' }).expect(400)
+    await a
+      .put('/api/auth/preferences')
+      .send({ parts: { buttons: 'unknown' } })
+      .expect(400)
+    const mixed = {
+      design: 'Classic',
+      parts: { buttons: 'Glass', navigation: 'Clay', dialogs: 'Liquid' },
+    }
+    const style = (await a.put('/api/auth/preferences').send(mixed).expect(200)).body.data.preferences
+    assert.equal(style.design, 'Classic')
+    assert.deepEqual(style.parts, mixed.parts)
     assert.deepEqual(
       cats.map(({ name, icon, color }) => [name, icon, color]),
       defaults,
@@ -75,7 +88,8 @@ test(
     await a.get(media.url).expect(423)
     await a.get('/api/categories').expect(423)
     await a.post('/api/auth/unlock').send({ secret: '000000' }).expect(403)
-    const unlocked = (await a.post('/api/auth/unlock').send({ secret: pin.secret }).expect(200)).body.data
+    const unlocked = (await a.post('/api/auth/unlock').send({ secret: pin.secret }).expect(200)).body
+      .data
     assert.notEqual(setup.grant, unlocked.grant)
     await a.get(media.url).expect(423)
     a.set('X-Aurel-Unlock', unlocked.grant)
@@ -103,6 +117,12 @@ test(
       fields: [{ name: 'Seat', value: '1A' }],
     }
     const item = (await a.post('/api/items').send(data).expect(201)).body.data
+    const firstStats = (await a.get('/api/dashboard/summary').expect(200)).body.data
+    assert.equal(firstStats.pending, 1)
+    assert.equal(firstStats.stars, 1)
+    assert.deepEqual(firstStats.statuses, ['Planned'])
+    assert.deepEqual(firstStats.priorities, ['Must do'])
+    assert.equal(firstStats.high[0].id, item.id)
     const path = '/api/items/' + item.id
     await b.get(path).expect(404)
     await b.delete(path).expect(404)
@@ -172,7 +192,10 @@ test(
     await a.put('/api/auth/profile').send({ name: 'Ada', email: 'changed@example.test' }).expect(400)
     await a.put('/api/auth/profile').send({ name: 'Ada Updated' }).expect(200)
     assert.equal((await a.get('/api/auth/me')).body.data.email, account.email)
-    const same = await a.put('/api/auth/password').send({ password, confirmPassword: password }).expect(400)
+    const same = await a
+      .put('/api/auth/password')
+      .send({ password, confirmPassword: password })
+      .expect(400)
     assert.match(same.body.error.message, /cannot be the same/)
     await a.put('/api/auth/password').send({ password, confirmPassword: randomUUID() }).expect(400)
     await agent()
@@ -190,7 +213,10 @@ test(
       .send({ ...account, password: next })
       .expect(200)
     const pattern = { method: 'pattern', secret: '14789', confirm: '14789' }
-    await a.put('/api/auth/lock').send({ method: 'pattern', secret: '11111', confirm: '11111' }).expect(400)
+    await a
+      .put('/api/auth/lock')
+      .send({ method: 'pattern', secret: '11111', confirm: '11111' })
+      .expect(400)
     a.set('X-Aurel-Unlock', (await a.put('/api/auth/lock').send(pattern).expect(200)).body.data.grant)
     const secondDevice = agent()
     await secondDevice

@@ -18,17 +18,18 @@ export async function verifyItem(userId: string, item: ItemDraft) {
   await requireAssets(userId, item.media)
 }
 export async function verifyPrefs(userId: string, p: Prefs) {
-  await requireAssets(
-    userId,
-    [p.logo, p.wallpaper, p.avatar, ...Object.values(p.icons).map(iconId)],
-    'image',
-  )
-  await requireAssets(userId, Object.values(p.fonts).map(iconId), 'font')
-  await requireAssets(userId, [p.feedback.clip], 'audio')
-  if (p.categories.length)
-    check(
-      (await Categories.countDocuments({ userId, _id: { $in: p.categories } })) === p.categories.length,
-      400,
-      'Refresh your category order and try again.',
-    )
+  await Promise.all([
+    requireAssets(
+      userId,
+      [p.logo, p.wallpaper, p.avatar, ...Object.values(p.icons).map(iconId)],
+      'image',
+    ),
+    requireAssets(userId, Object.values(p.fonts).map(iconId), 'font'),
+    requireAssets(userId, [p.feedback.clip], 'audio'),
+    p.categories.length
+      ? Categories.countDocuments({ userId, _id: { $in: p.categories } }).then((count) =>
+          check(count === p.categories.length, 400, 'Refresh your category order and try again.'),
+        )
+      : undefined,
+  ])
 }

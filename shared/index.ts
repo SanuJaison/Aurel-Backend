@@ -91,7 +91,10 @@ export const lockSetup = z
   .superRefine(({ method, secret, confirm }, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: 'custom', message })
     if (method === 'pin' && !/^\d{6,12}$/.test(secret)) issue('Use 6 to 12 digits.')
-    if (method === 'phrase' && (secret.trim().length < 6 || new TextEncoder().encode(secret).length > 72))
+    if (
+      method === 'phrase' &&
+      (secret.trim().length < 6 || new TextEncoder().encode(secret).length > 72)
+    )
       issue('Use at least 6 characters and at most 72 bytes.')
     if (method === 'pattern' && (!/^[1-9]{5,9}$/.test(secret) || new Set(secret).size !== secret.length))
       issue('Connect at least 5 different dots.')
@@ -110,7 +113,10 @@ export const coverPhotos = [
   'summit',
   'misc',
   'forest',
+  'anime',
 ] as const
+// Item covers are stored by index. Keep the old Tokyo slot for saved items.
+export const defaultCover = (index: number) => (index === 2 ? 'anime' : coverPhotos[index])
 export const categorySchema = z.object({
   name: label,
   description: text,
@@ -152,7 +158,32 @@ export const feedbackSchema = z.object({
   speed: z.number().min(50).max(180).default(100),
 })
 export type Feedback = z.infer<typeof feedbackSchema>
+export const designStyles = [
+  'Glass',
+  'Classic',
+  'Liquid',
+  'Neumorphic',
+  'Clay',
+  'Flat',
+  'Outline',
+  'Brutalist',
+] as const
+export type DesignStyle = (typeof designStyles)[number]
+export const designParts = {
+  background: 'Background',
+  navigation: 'Navigation',
+  cards: 'Cards & panels',
+  buttons: 'Buttons',
+  inputs: 'Fields & dropdowns',
+  tabs: 'Tabs & switches',
+  dialogs: 'Dialogs & menus',
+} as const
+export type DesignPart = keyof typeof designParts
+export const partKeys = Object.keys(designParts) as DesignPart[]
+const designStyle = z.enum(designStyles)
 export const preferencesSchema = z.object({
+  design: designStyle.default('Glass'),
+  parts: z.partialRecord(z.enum(partKeys), designStyle).default({}),
   feedback: feedbackSchema.prefault({}),
   mode: z.enum(['dark', 'light', 'system']).default('system'),
   dark: dict(color).default({}),

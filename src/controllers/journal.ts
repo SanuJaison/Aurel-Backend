@@ -25,10 +25,19 @@ readJournal.get('/categories', async (req, res) => {
       },
     ]),
   ])
+  const byCategory = new Map(counts.map((count) => [count._id, count]))
   ok(
     res,
     rows.map((row) => {
-      const c = counts.find((v) => v._id === row._id)
+      const c = byCategory.get(row._id)
+      // Old default covers were persisted at signup. Leave user edits alone.
+      if (
+        row.isDefault &&
+        row.name === 'Anime to Watch' &&
+        row.cover === 'tokyo' &&
+        row.createdAt?.getTime() === row.updatedAt?.getTime()
+      )
+        row.cover = 'anime'
       return { ...dto(row), total: c?.total || 0, completed: c?.completed || 0 }
     }),
   )
@@ -64,7 +73,9 @@ journal.delete('/categories/:id', async (req, res) => {
   await Users.updateOne({ _id: userId }, { $pull: { 'preferences.categories': _id } })
   res.sendStatus(204)
 })
-readJournal.get('/items', async (req, res) => ok(res, await fetchItems(req.owner._id, query.parse(req.query))))
+readJournal.get('/items', async (req, res) =>
+  ok(res, await fetchItems(req.owner._id, query.parse(req.query))),
+)
 readJournal.get('/items/:id', async (req, res) => {
   const row = await Items.findOne(key(req)).lean()
   check(row)
@@ -117,7 +128,11 @@ journal.put('/items/order', async (req, res) => {
   const first = Math.max(Date.now(), (existing[0]?.position || 0) + ids.length)
   await Items.bulkWrite(
     ids.map((_id, i) => ({
-      updateOne: { filter: { userId, _id }, update: { $set: { position: first - i } }, timestamps: false },
+      updateOne: {
+        filter: { userId, _id },
+        update: { $set: { position: first - i } },
+        timestamps: false,
+      },
     })),
   )
   res.sendStatus(204)

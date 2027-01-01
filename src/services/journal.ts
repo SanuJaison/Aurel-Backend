@@ -15,20 +15,63 @@ export function upcoming(userId: string, days: number) {
 }
 export async function stats(userId: string, days: number) {
   const base = { userId }
-  const [total, finished, active, stars, high, due, tags, statuses, priorities] = await Promise.all([
-    Items.countDocuments(base),
-    Items.countDocuments({ ...base, status: 'Completed' }),
-    Items.countDocuments({ ...base, status: 'In progress' }),
-    Items.countDocuments({ ...base, starred: true }),
+  const { targetDate } = upcoming(userId, days)
+  // Derive related counts in a single pass over this user's list.
+  const [counts, high, tags] = await Promise.all([
+    Items.aggregate<{
+      total: number
+      finished: number
+      active: number
+      stars: number
+      due: number
+      statuses: string[]
+      priorities: string[]
+    }>([
+      { $match: base },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          finished: { $sum: { $cond: [{ $eq: ['$status', 'Completed'] }, 1, 0] } },
+          active: { $sum: { $cond: [{ $eq: ['$status', 'In progress'] }, 1, 0] } },
+          stars: { $sum: { $cond: [{ $eq: ['$starred', true] }, 1, 0] } },
+          due: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $ne: ['$status', 'Completed'] },
+                    { $gte: ['$targetDate', targetDate.$gte] },
+                    { $lte: ['$targetDate', targetDate.$lte] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          statuses: { $addToSet: '$status' },
+          priorities: { $addToSet: '$priority' },
+        },
+      },
+    ]),
     Items.find({ ...base, status: { $ne: 'Completed' }, priority: { $in: ['High', 'Must do'] } })
       .sort({ updatedAt: -1 })
       .limit(6)
       .lean(),
-    Items.countDocuments(upcoming(userId, days)),
     Items.distinct('tags', base),
-    Items.distinct('status', base),
-    Items.distinct('priority', base),
   ])
+  const {
+    total = 0,
+    finished = 0,
+    active = 0,
+    stars = 0,
+    due = 0,
+    statuses = [],
+    priorities = [],
+  } = counts[0] || {}
+  statuses.sort()
+  priorities.sort()
   return {
     total,
     finished,
