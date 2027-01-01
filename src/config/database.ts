@@ -15,7 +15,8 @@ export async function connect() {
       binary: { downloadDir: resolve(root, '.aurel/mongodb'), version: '8.0.12' },
       instance: { dbPath: path, storageEngine: 'wiredTiger', dbName: 'aurel', ip: '127.0.0.1' },
     })
-    uri = local.getUri('aurel')
+    // On Windows the standalone process can exit before its next journal flush.
+    uri = local.getUri('aurel') + '?journal=true'
     stopLocal = () => local.stop({ doCleanup: false })
   }
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 12000 })

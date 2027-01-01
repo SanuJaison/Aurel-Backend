@@ -22,7 +22,7 @@
     "file-type": "^21.3.4",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
-    "mongodb-memory-server-core": "^10.4.3",
+    "mongodb-memory-server-core": "^12.1.0",
     "mongoose": "^9.14.2",
     "multer": "^2.5.0",
     "tsx": "^4.23.18",
