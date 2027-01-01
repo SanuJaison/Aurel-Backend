@@ -19,6 +19,10 @@ const cookie = { httpOnly: true, sameSite: 'strict' as const, secure: production
 export const lockedState = (user: Account) => ({ locked: true, method: user.lockMethod ?? null })
 export const newGrant = () => randomBytes(32).toString('base64url')
 export const digest = (grant: string) => createHash('sha256').update(grant).digest('hex')
+export function grantedBy(grant: string) {
+  const hash = digest(grant)
+  return { $or: [{ grantHash: hash }, { 'tabs.grantHash': hash }] }
+}
 // Store coarse device labels, not the raw user agent, IP address or a fingerprint.
 export function deviceOf(req: Request) {
   const ua = req.get('User-Agent') || ''
@@ -135,7 +139,11 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
         req.owner = { ...user, preferences: preferencesSchema.parse(user.preferences) }
         req.sessionId = token.sid
         const grant = req.get('X-Aurel-Unlock')
-        req.unlocked = Boolean(user.lockHash && grant && session.grantHash === digest(grant))
+        const hash = grant && digest(grant)
+        req.unlocked = Boolean(
+          user.lockHash && hash &&
+          (session.grantHash === hash || session.tabs?.some((tab) => tab.grantHash === hash)),
+        )
         return next()
       }
     }

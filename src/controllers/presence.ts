@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { Users, Sessions, publicUser } from '../models'
 import { check, ok } from '../middleware/http'
-import { deviceOf, digest } from '../middleware/auth'
+import { deviceOf, grantedBy } from '../middleware/auth'
 
 export const presence = Router()
 const text = z
@@ -37,7 +37,7 @@ presence.post('/account/presence', async (req, res) => {
   const now = new Date()
   const userId = req.owner._id
   const details = device && req.owner.shareDevice !== false ? { ...deviceOf(req), ...device } : undefined
-  const where = { _id: req.sessionId, userId, grantHash: digest(req.get('X-Aurel-Unlock')!) }
+  const where = { _id: req.sessionId, userId, ...grantedBy(req.get('X-Aurel-Unlock')!) }
   const result = await Sessions.updateOne(
     where,
     { $set: { lastSeenAt: now, ...(details ? { device: details } : {}) } },

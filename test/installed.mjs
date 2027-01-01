@@ -81,11 +81,7 @@ try {
   await click('Create account')
   await click('I saved my code')
   await lock.setup()
-  for (
-    let i = 0;
-    i < 50 && !(await Users.exists({ email, 'lastDevice.display': { $exists: true } }));
-    i++
-  )
+  for (let i = 0; i < 50 && !(await Users.exists({ email, 'lastDevice.display': { $exists: true } })); i++)
     await page.waitForTimeout(100)
   assert(
     await Users.exists({ email, 'lastDevice.display': { $exists: true } }),
@@ -238,13 +234,16 @@ try {
     await loc('.person').first().waitFor()
     const other = await adminContext.newPage()
     await other.goto(admin)
-    await button('Sign in').waitFor()
-    assert.equal(await loc('.person').count(), 0)
-    await other.close()
+    await other.getByRole('button', { name: 'Lock now', exact: true }).first().waitFor()
+    await other.bringToFront()
     await page.reload()
-    await loc('[name=secret]').fill('238651')
-    await click('Unlock')
+    await page.bringToFront()
+    await button('Lock now').waitFor()
+    assert.equal(await loc('.access').count(), 0)
     await click('Lock now')
+    await other.getByRole('button', { name: 'Sign in', exact: true }).first().waitFor()
+    assert.equal(await other.locator('.person').count(), 0)
+    await other.close()
     await loc('[name=secret]').fill('238651')
     await checkVisibility('secret', 'PIN')
     await click('Unlock')
@@ -425,9 +424,7 @@ try {
     await page.getByText('Please include more photos.').waitFor()
     await checkWidth(375)
     await snap('admin-thread-mobile')
-    console.log(
-      'User feedback, problem reports, notification reply permissions and inbox delivery passed',
-    )
+    console.log('User feedback, problem reports, notification reply permissions and inbox delivery passed')
     await click('Open menu')
     await click('Users')
     await click('Ban')

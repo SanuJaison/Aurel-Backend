@@ -98,6 +98,8 @@ const session = new Schema(
     version: Number,
     grantHash: String,
     reloadHash: String,
+    // Each independently unlocked tab rotates its own one-use reload ticket.
+    tabs: [{ _id: false, grantHash: String, reloadHash: String }],
   },
   opts,
 )

@@ -14,7 +14,7 @@ import { z } from 'zod'
 import { Users, Categories, Assets, Items, Sessions, publicUser, dto, assetDto } from '../models'
 import { Conversations } from '../models/conversation'
 import { check, ok } from '../middleware/http'
-import { clear, deviceOf, issue, lockedState, digest, newGrant } from '../middleware/auth'
+import { clear, deviceOf, issue, lockedState, digest, grantedBy, newGrant } from '../middleware/auth'
 import { current, renew, login, recovery, profile } from '../validators'
 import { verifyPrefs } from '../services/ownership'
 export const entry = Router(),
@@ -130,8 +130,8 @@ session.post('/auth/lock', async (req, res) => {
   const grant = req.get('X-Aurel-Unlock')
   if (grant)
     await Sessions.updateOne(
-      { _id: req.sessionId, userId: req.owner._id, grantHash: digest(grant) },
-      { $unset: { grantHash: 1, reloadHash: 1 } },
+      { _id: req.sessionId, userId: req.owner._id, ...grantedBy(grant) },
+      { $unset: { grantHash: 1, reloadHash: 1, tabs: 1 } },
     )
   res.sendStatus(204)
 })
@@ -142,18 +142,26 @@ session.post('/auth/resume', async (req, res) => {
   check(req.owner.lockHash && req.get('X-Aurel') === 'web', 403, 'Unlock your space again.')
   const grant = newGrant()
   const reload = newGrant()
-  const result = await Sessions.updateOne(
-    {
-      _id: req.sessionId,
-      userId: req.owner._id,
-      version: req.owner.version,
-      expires: { $gt: new Date() },
-      grantHash: { $exists: true },
-      reloadHash: digest(ticket),
-    },
-    { $set: { grantHash: digest(grant), reloadHash: digest(reload) } },
+  const current = {
+    _id: req.sessionId,
+    userId: req.owner._id,
+    version: req.owner.version,
+    expires: { $gt: new Date() },
+  }
+  const rotated = { grantHash: digest(grant), reloadHash: digest(reload) }
+  const reloadHash = digest(ticket)
+  // The initial grant (and pre-upgrade sessions) still uses the top-level pair.
+  const first = await Sessions.updateOne(
+    { ...current, grantHash: { $exists: true }, reloadHash },
+    { $set: rotated },
   )
-  if (!result.matchedCount) return ok(res, { user: lockedState(req.owner) })
+  if (!first.matchedCount) {
+    const tab = await Sessions.updateOne(
+      { ...current, 'tabs.reloadHash': reloadHash },
+      { $set: { 'tabs.$': rotated } },
+    )
+    if (!tab.matchedCount) return ok(res, { user: lockedState(req.owner) })
+  }
   ok(res, { user: publicUser(req.owner), grant, reload })
 })
 session.post('/auth/unlock', attempts, async (req, res) => {
@@ -166,7 +174,10 @@ session.post('/auth/unlock', attempts, async (req, res) => {
   const device = deviceOf(req)
   const result = await Sessions.updateOne(
     { _id: req.sessionId, userId: req.owner._id, version: req.owner.version },
-    { $set: { grantHash: digest(grant), reloadHash: digest(reload), device } },
+    {
+      $set: { device },
+      $push: { tabs: { $each: [{ grantHash: digest(grant), reloadHash: digest(reload) }], $slice: -12 } },
+    },
   )
   check(result.matchedCount, 401, 'Sign in again to continue.')
   await Users.updateOne({ _id: req.owner._id }, { $set: { lastDevice: device } })

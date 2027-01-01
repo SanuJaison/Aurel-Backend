@@ -31,11 +31,12 @@ const b = await chromium
   })
 let page
 try {
-  page = await b.newPage({
+  const browserContext = await b.newContext({
     viewport: { width: 1370, height: 870 },
     colorScheme: 'dark',
     reducedMotion: 'reduce',
   })
+  page = await browserContext.newPage()
   const loc = (s) => page.locator(s)
   const role = (n) => page.getByRole('button', { name: n, exact: true })
   const click = (n) => role(n).first().click()
@@ -88,7 +89,23 @@ try {
   await click('I saved my code')
   await lock.setup()
   await role('Add item').waitFor()
+  const second = await page.context().newPage()
+  const secondLock = lockChecks(second)
+  await second.goto(base + '/items')
+  await secondLock.unlock()
+  await second.reload()
+  await second.getByRole('button', { name: 'Lock now', exact: true }).first().waitFor()
+  await page.bringToFront()
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await page.reload()
+  await role('Add item').waitFor()
   await click('Lock now')
+  await second.getByLabel('PIN', { exact: true }).waitFor()
+  await second.close()
+  console.log('User tab switch, reload, independent grants and shared manual lock passed')
   await input('PIN').waitFor()
   await snap('locked')
   await lock.unlock()
@@ -217,7 +234,7 @@ try {
       await snap('phone-custom')
       await click('Customize section')
       await page.getByRole('option', { name: 'Navigation' }).click()
-      await loc('.sortable').first().waitFor()
+      await loc('.panel .sortable').first().waitFor()
       await click('Open menu')
       await click('My bucket list')
     }
@@ -388,6 +405,9 @@ try {
   console.log('Custom select and calendar passed')
   await click('Categories')
   const grips = loc('.catgrid .grip')
+  const names = (list) => list.evaluateAll((grips) => grips.map((g) => g.getAttribute('aria-label')))
+  const initialCategories = await names(grips)
+  const swapped = [initialCategories[1], initialCategories[0], ...initialCategories.slice(2)]
   const a = await grips.nth(0).boundingBox(),
     c = await grips.nth(1).boundingBox()
   await page.mouse.move(a.x + 8, a.y + 8)
@@ -397,7 +417,44 @@ try {
   await page.mouse.up()
   await page.waitForTimeout(500)
   assert.equal((await fromPage('auth/me')).preferences.categories.length, 11)
-  console.log('Pointer drag-drop passed')
+  assert.deepEqual(await names(grips), swapped)
+  await page.reload()
+  await grips.first().waitFor()
+  const rail = loc('.rail-categories .grip')
+  assert.deepEqual(await names(rail), swapped)
+  await rail.first().focus()
+  for (const key of ['Space', 'ArrowDown', 'Space']) {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(180)
+  }
+  await page.waitForTimeout(500)
+  assert.deepEqual(await names(grips), initialCategories)
+  await page.reload()
+  await grips.first().waitFor()
+  assert.deepEqual(await names(rail), initialCategories)
+  const dragPair = async (selector) => {
+    const pair = loc(selector)
+    await pair.nth(1).scrollIntoViewIfNeeded()
+    const first = await pair.first().boundingBox()
+    const next = await pair.nth(1).boundingBox()
+    await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(next.x + next.width / 2, next.y + next.height / 2, { steps: 20 })
+    await page.mouse.up()
+    await page.waitForTimeout(550)
+  }
+  await dragPair('.catgrid .category-photo')
+  assert.deepEqual(await names(rail), swapped)
+  await dragPair('.rail-categories .sortable > button:not(.grip)')
+  assert.deepEqual(await names(grips), initialCategories)
+  await click('Customize')
+  await click('Navigation')
+  await page.getByRole('switch', { name: 'Live preview' }).click()
+  const categoryPanel = '.panel:has(> h3:text-is("Categories")) .grip'
+  await dragPair(categoryPanel)
+  assert.deepEqual(await names(loc(categoryPanel)), swapped)
+  assert.deepEqual(await names(rail), initialCategories)
+  console.log('Card and sidebar dragging, keyboard reorder, draft preview and persistence passed')
   assert.equal(errors.length, 0)
   console.log('All browser checks passed')
 } catch (e) {

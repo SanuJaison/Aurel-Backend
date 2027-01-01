@@ -296,7 +296,7 @@ admin.post('/security/lock', limited, async (req, res) => {
 const activeUsers = () =>
   Sessions.distinct('userId', {
     expires: { $gt: new Date() },
-    grantHash: { $exists: true },
+    $or: [{ grantHash: { $exists: true } }, { 'tabs.grantHash': { $exists: true } }],
     lastSeenAt: { $gte: new Date(Date.now() - 75000) },
   })
 admin.post('/users/:id/moderate', async (req, res) => {
