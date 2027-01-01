@@ -54,7 +54,10 @@ export function deviceOf(req: Request) {
         : os === 'Unknown'
           ? 'Unknown'
           : 'Desktop'
-  return { type, os, browser, at: new Date() }
+  const browserVersion =
+    ua.match(/(?:Edg\w*|OPR|Firefox|FxiOS|CriOS)\/([\d.]+)/)?.[1] ||
+    ua.match(/(?:Chrome|Version)\/([\d.]+)/)?.[1]
+  return { type, os, browser, browserVersion: browserVersion?.slice(0, 24), at: new Date() }
 }
 export async function issue(
   req: Request,
@@ -64,6 +67,7 @@ export async function issue(
   status = 200,
   unlocked = false,
 ) {
+  check(!user.bannedAt && !user.deletingAt, 403, 'This account is suspended.')
   const grant = unlocked && user.lockHash ? newGrant() : undefined
   const device = deviceOf(req)
   await Users.updateOne({ _id: user._id }, { $set: { lastDevice: device } })
@@ -117,7 +121,13 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       expires: { $gt: new Date() },
     }).lean()
     if (session) {
-      const user = await Users.findOne({ _id: token.sub, version: session.version, adminOnly: { $ne: true } }).lean()
+      const user = await Users.findOne({
+        _id: token.sub,
+        version: session.version,
+        adminOnly: { $ne: true },
+        bannedAt: null,
+        deletingAt: null,
+      }).lean()
       if (user) {
         req.owner = { ...user, preferences: preferencesSchema.parse(user.preferences) }
         req.sessionId = token.sid

@@ -170,5 +170,87 @@ test(
     )
     await admin.post('/api/admin/unlock').send({ secret: pattern }).expect(200)
     await admin.get('/api/admin/users').expect(200)
+    const target = path + '/moderate'
+    const action = (action: string, email = b.login.email) => admin.post(target).send({ action, email })
+    await b.client
+      .post('/api/account/presence')
+      .send({
+        device: { platform: 'Windows', touch: false, language: 'en', zone: 'Asia/Kolkata' },
+        network: { city: 'Example', country: 'IN', region: 'KL' },
+      })
+      .expect(204)
+    const list = (await admin.get('/api/admin/users?status=online').expect(200)).body.data
+    assert.equal(list.online, 1)
+    assert.equal(list.rows[0].networkLocation.city, 'Example')
+    assert.equal(list.rows[0].lastDevice.zone, 'Asia/Kolkata')
+    assert.equal((await admin.get('/api/admin/overview').expect(200)).body.data.trend.length, 14)
+    await b.client
+      .put('/api/account/sharing')
+      .send({ shareNetwork: false, shareDevice: false })
+      .expect(200)
+    const redacted = (await admin.get(path)).body.data
+    assert(!redacted.networkLocation && !redacted.lastDevice.zone && !redacted.devices[0].device.zone)
+    const space = path + '/space'
+    for (const p of [
+      'auth/me',
+      'items',
+      'categories',
+      'dashboard/summary',
+      'dashboard/recent',
+      'dashboard/upcoming',
+      'media',
+    ]) {
+      const r = await admin.get(space + '/' + p).expect(200)
+      assert.doesNotMatch(JSON.stringify(r.body), /passwordHash|grantHash|recoveryHash|lockHash/)
+    }
+    await admin
+      .put(space + '/auth/preferences')
+      .send({})
+      .expect(405)
+    await admin
+      .post(space + '/items')
+      .send({})
+      .expect(405)
+    await admin.delete(space + '/categories/' + group.id).expect(405)
+    await admin.delete(space + '/media/' + file.id).expect(405)
+    await admin
+      .post('/api/admin/users/' + seeded.id + '/moderate')
+      .send({ email: adminEmail, action: 'ban' })
+      .expect(403)
+    await action('delete', 'incorrect@example.test').expect(404)
+    await action('ban').expect(204)
+    await b.client.get('/api/categories').expect(401)
+    await b.client.post('/api/auth/login').send(b.login).expect(403)
+    assert.equal((await admin.get('/api/admin/users?status=banned')).body.data.total, 1)
+    await admin.get(space + '/categories').expect(200)
+    await action('unban').expect(204)
+    await b.client.post('/api/auth/login').send(b.login).expect(200)
+    settings.localStorageReady = false
+    try {
+      await action('delete').expect(503)
+      await action('unban').expect(409)
+      await b.client.post('/api/auth/login').send(b.login).expect(403)
+      assert((await admin.get(path)).body.data.bannedAt)
+    } finally {
+      settings.localStorageReady = true
+    }
+    await action('delete').expect(204)
+    await admin.get(path).expect(404)
+    await admin.get(files[0].url).expect(404)
+    const { Categories, Assets, Items, Sessions } = await import('../src/models')
+    for (const collection of [
+      Categories.collection,
+      Assets.collection,
+      Items.collection,
+      Sessions.collection,
+    ])
+      assert.equal(await collection.countDocuments({ userId: b.id }), 0)
+    assert(await Users.exists({ _id: a.id }))
+    assert(await Categories.exists({ userId: a.id }))
+    assert(
+      (await admin.get('/api/admin/activity')).body.data.rows.some(
+        (l: { action: string }) => l.action === 'Deleted account',
+      ),
+    )
   },
 )

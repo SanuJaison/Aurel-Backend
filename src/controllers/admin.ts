@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { rateLimit } from 'express-rate-limit'
 import bcrypt from 'bcrypt'
 import { z } from 'zod'
-import { id, lockSetup } from '@aurel/shared'
+import { id, lockSetup, preferencesSchema } from '@aurel/shared'
 import { login, renew } from '../validators'
 import { production, settings } from '../config'
 import {
@@ -21,6 +21,8 @@ import {
 import { check, ok, HttpError } from '../middleware/http'
 import { digest } from '../middleware/auth'
 import { deliver } from '../services/storage'
+import { readJournal } from './journal'
+import { moderate } from '../services/moderation'
 
 const ttl = 30 * 60 * 1000
 const cookie = { httpOnly: true, secure: production, sameSite: 'strict', path: '/api/admin' } as const
@@ -62,7 +64,8 @@ const pageQuery = z.object({
   q: z.string().trim().max(100).default(''),
 })
 const limit = 24
-const fields = '_id name email createdAt updatedAt lastDevice sharedLocation'
+const fields =
+  '_id name email createdAt updatedAt lastDevice lastSeenAt sharedLocation networkLocation bannedAt deletingAt'
 const dummy = bcrypt.hashSync(randomBytes(32).toString('hex'), 12)
 export const admin = Router()
 
@@ -287,17 +290,106 @@ admin.post('/security/lock', limited, async (req, res) => {
   const changed = await rotateCredentials(res.locals.session, user, lock, 'Changed app lock')
   await issue(res, changed, true, res.locals.session.deadline.getTime())
 })
+// Only visible, unlocked sessions with a recent heartbeat count as online.
+const activeUsers = () =>
+  Sessions.distinct('userId', {
+    expires: { $gt: new Date() },
+    grantHash: { $exists: true },
+    lastSeenAt: { $gte: new Date(Date.now() - 75000) },
+  })
+admin.post('/users/:id/moderate', async (req, res) => {
+  await moderate(id.parse(req.params.id), req.body, audit)
+  res.sendStatus(204)
+})
+admin.use(
+  '/users/:id/space',
+  async (req, res, next) => {
+    check(req.method === 'GET', 405, 'This workspace is read-only.')
+    const userId = id.parse(req.params.id)
+    const user = await Users.findOne({ _id: userId, adminOnly: { $ne: true } })
+      .select('name email preferences lastDevice.scheme')
+      .lean()
+    check(user)
+    req.owner = { ...user, preferences: preferencesSchema.parse(user.preferences) }
+    if (req.path === '/auth/me') {
+      await audit('Opened workspace', userId)
+      if (req.owner.preferences.mode === 'system' && user.lastDevice?.scheme)
+        req.owner.preferences.mode = user.lastDevice.scheme
+      return ok(res, publicUser(req.owner))
+    }
+    if (req.path === '/media') {
+      await audit('Viewed media', userId)
+      const rows = await Assets.find({ userId }).sort({ createdAt: -1 }).lean()
+      return ok(
+        res,
+        rows.map((a) => ({ ...assetDto(a), url: '/api/admin/users/' + userId + '/media/' + a._id })),
+      )
+    }
+    if (req.path === '/items') await audit('Viewed items', userId)
+    next()
+  },
+  readJournal,
+)
+admin.get('/overview', async (_req, res) => {
+  const members = { adminOnly: { $ne: true } }
+  const active = await activeUsers()
+  const start = new Date()
+  start.setUTCHours(0, 0, 0, 0)
+  start.setUTCDate(start.getUTCDate() - 13)
+  const [users, online, banned, items, media, devices, days, rows] = await Promise.all([
+    Users.countDocuments(members),
+    Users.countDocuments({ ...members, _id: { $in: active }, bannedAt: null }),
+    Users.countDocuments({ ...members, bannedAt: { $ne: null } }),
+    Items.countDocuments(),
+    Assets.countDocuments(),
+    Users.aggregate([
+      { $match: members },
+      { $group: { _id: { $ifNull: ['$lastDevice.type', 'Unknown'] }, n: { $sum: 1 } } },
+    ]),
+    Users.aggregate([
+      { $match: { ...members, createdAt: { $gte: start } } },
+      { $group: { _id: { $dateToString: { date: '$createdAt', format: '%Y-%m-%d' } }, n: { $sum: 1 } } },
+    ]),
+    Users.find(members).select(fields).sort({ _id: -1 }).limit(5).lean(),
+  ])
+  const trend = Array.from({ length: 14 }, (_, i) => {
+    const day = new Date(+start + 86400000 * i).toISOString().slice(0, 10)
+    return { day, n: days.find((d) => d._id === day)?.n || 0 }
+  })
+  await audit('Viewed overview')
+  ok(res, {
+    users,
+    online,
+    banned,
+    items,
+    media,
+    devices,
+    trend,
+    rows: rows.map((u) => ({ ...u, online: !u.bannedAt && active.includes(u._id) })),
+  })
+})
 admin.get('/users', async (req, res) => {
   const { page, q } = pageQuery.parse(req.query)
   const term = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const members = { adminOnly: { $ne: true } }
-  const filter = q
-    ? {
-        ...members,
-        $or: ['name', 'email', '_id'].map((key) => ({ [key]: { $regex: term, $options: 'i' } })),
-      }
-    : members
-  const [rows, total, users, items, media] = await Promise.all([
+  const active = await activeUsers()
+  const status = z.enum(['all', 'online', 'offline', 'banned']).default('all').parse(req.query.status)
+  const scope =
+    status === 'banned'
+      ? { bannedAt: { $ne: null } }
+      : status === 'all'
+        ? {}
+        : { bannedAt: null, _id: status === 'online' ? { $in: active } : { $nin: active } }
+  const filter = {
+    ...members,
+    ...scope,
+    ...(q
+      ? {
+          $or: ['name', 'email', '_id'].map((key) => ({ [key]: { $regex: term, $options: 'i' } })),
+        }
+      : {}),
+  }
+  const [rows, total, users, items, media, online, banned] = await Promise.all([
     Users.find(filter)
       .select(fields)
       .sort({ _id: -1 })
@@ -308,9 +400,21 @@ admin.get('/users', async (req, res) => {
     Users.countDocuments(members),
     Items.countDocuments(),
     Assets.countDocuments(),
+    Users.countDocuments({ ...members, _id: { $in: active }, bannedAt: null }),
+    Users.countDocuments({ ...members, bannedAt: { $ne: null } }),
   ])
   await audit('Viewed directory')
-  ok(res, { rows, total, limit, users, items, media })
+  const ids = new Set(active)
+  ok(res, {
+    rows: rows.map((u) => ({ ...u, online: !u.bannedAt && ids.has(u._id) })),
+    total,
+    limit,
+    users,
+    items,
+    media,
+    online,
+    banned,
+  })
 })
 admin.get('/users/:id', async (req, res) => {
   const userId = id.parse(req.params.id)
@@ -321,7 +425,7 @@ admin.get('/users/:id', async (req, res) => {
   const [categories, devices, items, media] = await Promise.all([
     Categories.find({ userId }).sort({ _id: 1 }).lean(),
     Sessions.find({ userId, expires: { $gt: new Date() } })
-      .select('device createdAt -_id')
+      .select('device createdAt lastSeenAt -_id')
       .sort({ _id: -1 })
       .lean(),
     Items.countDocuments({ userId }),
@@ -333,6 +437,9 @@ admin.get('/users/:id', async (req, res) => {
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
     lastDevice: user.lastDevice,
+    bannedAt: user.bannedAt,
+    lastSeenAt: user.lastSeenAt,
+    networkLocation: user.networkLocation,
     devices,
     categories: categories.map(dto),
     items,

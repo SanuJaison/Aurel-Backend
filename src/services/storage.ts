@@ -90,9 +90,10 @@ export async function store(file: Express.Multer.File, type: string, userId: str
       type: 'authenticated',
       overwrite: false,
     }
-    const r = kind === 'video' && file.size > 20 * 1024 * 1024
-      ? await uploadVideo(file.path, options)
-      : await cloudinary.uploader.upload(file.path, options)
+    const r =
+      kind === 'video' && file.size > 20 * 1024 * 1024
+        ? await uploadVideo(file.path, options)
+        : await cloudinary.uploader.upload(file.path, options)
     key = r.public_id
   } else await rename(file.path, resolve(mediaRoot, key))
   const name = file.originalname.replace(/[\u0000-\u001f/\\]/g, '_').slice(0, 250) || key
@@ -100,13 +101,14 @@ export async function store(file: Express.Multer.File, type: string, userId: str
 }
 export async function discard(file: Storage) {
   requireStorage(file.provider)
-  if (file.provider === 'cloudinary')
-    await cloudinary.uploader.destroy(file.key, {
+  if (file.provider === 'cloudinary') {
+    const response = await cloudinary.uploader.destroy(file.key, {
       type: 'authenticated',
       resource_type: file.resource,
       invalidate: true,
     })
-  else await rm(resolve(mediaRoot, file.key), { force: true })
+    check(['ok', 'not found'].includes(response.result), 502, 'Unable to delete this file. Try again.')
+  } else await rm(resolve(mediaRoot, file.key), { force: true })
 }
 export async function deliver(req: Request, res: Response, file: Stored) {
   requireStorage(file.provider)

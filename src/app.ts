@@ -46,6 +46,8 @@ export function makeApp() {
       skip: (req) => req.method === 'GET' && req.path.startsWith('/media/'),
     }),
   )
+  // Vercel provides its own network estimate. Local clients have no edge location.
+  app.get('/api/network', (_req,res)=>res.json(null))
   app.get('/api/health', (_req, res) => res.json({ data: { ready: true } }))
   app.use('/api', api)
   app.use((_req, _res, next) => next(new HttpError(404, 'Endpoint not found')))

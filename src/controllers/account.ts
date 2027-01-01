@@ -97,10 +97,11 @@ entry.post(['/auth/reset', '/auth/recover'], limited, async (req, res) => {
   const user = await Users.findOne({ email: input.email, adminOnly: { $ne: true } }).lean()
   const valid = await bcrypt.compare(input.code, user?.recoveryHash || dummy)
   check(valid && user, 400, 'The email or recovery code is incorrect.')
+  check(!user!.bannedAt && !user!.deletingAt, 403, 'This account is suspended.')
   await requireNewPassword(input.password, user!.passwordHash)
   const next = code()
   const updated = await Users.findOneAndUpdate(
-    { _id: user!._id, recoveryHash: user!.recoveryHash },
+    { _id: user!._id, recoveryHash: user!.recoveryHash, bannedAt: null, deletingAt: null },
     {
       $set: {
         passwordHash: await bcrypt.hash(input.password, 12),

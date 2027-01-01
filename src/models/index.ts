@@ -16,11 +16,50 @@ export type Account = RecordBase & {
   lockHash?: string
   lockMethod?: LockMethod
   sharedLocation?: { latitude: number; longitude: number; sharedAt: Date }
-  lastDevice?: { browser: string; os: string; type: string; at: Date }
+  bannedAt?: Date
+  deletingAt?: Date
+  lastSeenAt?: Date
+  shareNetwork?: boolean
+  shareDevice?: boolean
+  networkLocation?: { country: string; region?: string; city?: string; at: Date }
+  lastDevice?: {
+    browser: string
+    os: string
+    type: string
+    at: Date
+    browserVersion?: string
+    scheme?: 'dark' | 'light'
+    platform?: string
+    model?: string
+    osVersion?: string
+    language?: string
+    zone?: string
+    display?: string
+    app?: string
+    touch?: boolean
+  }
   preferences: Prefs
   version: number
 }
-const device = new Schema({ browser: String, os: String, type: String, at: Date }, { _id: false })
+const device = new Schema(
+  {
+    browser: String,
+    os: String,
+    type: String,
+    at: Date,
+    browserVersion: String,
+    scheme: String,
+    platform: String,
+    model: String,
+    osVersion: String,
+    language: String,
+    zone: String,
+    display: String,
+    app: String,
+    touch: Boolean,
+  },
+  { _id: false },
+)
 const user = new Schema<Account>(
   {
     _id: key,
@@ -31,6 +70,15 @@ const user = new Schema<Account>(
     adminOnly: Boolean,
     temporaryPassword: Boolean,
     lastDevice: device,
+    bannedAt: Date,
+    deletingAt: Date,
+    lastSeenAt: Date,
+    shareNetwork: Boolean,
+    shareDevice: Boolean,
+    networkLocation: new Schema(
+      { country: String, region: String, city: String, at: Date },
+      { _id: false },
+    ),
     sharedLocation: new Schema({ latitude: Number, longitude: Number, sharedAt: Date }, { _id: false }),
     lockHash: String,
     lockMethod: { type: String, enum: ['pin', 'phrase', 'pattern'] },
@@ -46,6 +94,7 @@ const session = new Schema(
     userId: owner,
     expires: { type: Date, required: true },
     device,
+    lastSeenAt: Date,
     version: Number,
     grantHash: String,
   },
@@ -53,6 +102,7 @@ const session = new Schema(
 )
 session.index({ expires: 1 }, { expireAfterSeconds: 0 })
 session.index({ userId: 1 })
+session.index({ lastSeenAt: -1, userId: 1 })
 export const Sessions = model('AurelSession', session)
 export type Cat = Owned & Omit<Category, 'id' | 'completed' | 'total'> & { normalized: string }
 const category = new Schema<Cat>(
@@ -156,5 +206,7 @@ export function publicUser(u: Account) {
     preferences: u.preferences,
     lockMethod: u.lockMethod,
     sharedLocation: u.sharedLocation,
+    shareNetwork: u.shareNetwork !== false,
+    shareDevice: u.shareDevice !== false,
   }
 }

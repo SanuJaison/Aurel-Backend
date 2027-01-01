@@ -2,13 +2,15 @@
 
 Run `npm run dev` in this folder for Nodemon and TypeScript. Start the [frontend](https://github.com/SanuJaison/Aurel) separately. Use Node 22.18 or later and `npm ci` on a fresh checkout.
 
-## Optional read-only admin site
+## Optional admin site
 
 The separate admin build uses its own same-origin `/api/admin` proxy. To provision the dedicated administrator, configure the backend's `MONGODB_URI` and run `npm run seed:admin` once in a private terminal. It creates `admin@aurel.com` with a random temporary password, stores a bcrypt hash and prints the password once. It never overwrites an existing account. Do not run this command during builds or log the output.
 
 Set `ADMIN_USER_ID` to the ID from the seed command. Leave it blank to disable admin access. In production also set `ADMIN_ORIGIN` to the admin site's exact HTTPS origin. Keep `WEB_ORIGIN` for the separate user app. A previously designated regular account with a configured lock can still use the two-step flow.
 
-The password starts a five-minute challenge. On the next screen, set up an app lock or enter the existing lock to open the directory. Choose **Security** to replace the temporary password or change the lock. Credential changes revoke other sessions. Admin sessions last 30 minutes. Access events expire after 90 days. The directory includes device summaries recorded on sign-in and unlock, optional rounded location snapshots and user content. Inform users of the access policy before enabling it. This permission does not expose authentication secrets.
+The password starts a five-minute challenge. On the next screen, set up an app lock or enter the existing lock to open the directory. Choose **Security** to replace the temporary password or change the lock. Credential changes revoke other sessions. Admin sessions last 30 minutes. Access events expire after 90 days. The directory shows unlocked activity within 75 seconds, basic sign-in details, optional extra device information, network estimates, shared coordinates and user content. Treat location and device labels as informational only.
+
+Verified administrators can read workspaces through the GET-only journal router. Account moderation uses a separate endpoint. Ban invalidates all sessions. Permanent deletion removes stored files and the account's own records. If file cleanup fails, the account remains inaccessible until an administrator retries deletion. Shared templates and the audit trail remain. Inform users of the access policy before enabling it. This permission does not expose authentication secrets.
 
 After building the frontend, run `npm run test:installed` to test installable assets, offline startup, category covers and date entry. When the sibling admin build is available, this also tests the admin site. These tests use isolated accounts.
 

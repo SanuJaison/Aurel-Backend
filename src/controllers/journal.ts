@@ -7,8 +7,10 @@ import { iconId, requireAssets, verifyItem } from '../services/ownership'
 import { patch, query } from '../validators'
 import { stats, fetchItems, upcoming } from '../services/journal'
 export const journal = Router()
+export const readJournal = Router()
+journal.use(readJournal)
 const key = (req: Request) => ({ userId: req.owner._id, _id: id.parse(req.params.id) })
-journal.get('/categories', async (req, res) => {
+readJournal.get('/categories', async (req, res) => {
   const userId = req.owner._id
   const [rows, counts] = await Promise.all([
     Categories.find({ userId }).sort({ createdAt: 1, _id: 1 }).lean(),
@@ -62,8 +64,8 @@ journal.delete('/categories/:id', async (req, res) => {
   await Users.updateOne({ _id: userId }, { $pull: { 'preferences.categories': _id } })
   res.sendStatus(204)
 })
-journal.get('/items', async (req, res) => ok(res, await fetchItems(req.owner._id, query.parse(req.query))))
-journal.get('/items/:id', async (req, res) => {
+readJournal.get('/items', async (req, res) => ok(res, await fetchItems(req.owner._id, query.parse(req.query))))
+readJournal.get('/items/:id', async (req, res) => {
   const row = await Items.findOne(key(req)).lean()
   check(row)
   ok(res, dto(row))
@@ -126,17 +128,17 @@ journal.delete('/items/:id', async (req, res) => {
   check((await Items.deleteOne(key(req))).deletedCount)
   res.sendStatus(204)
 })
-journal.get('/dashboard/summary', async (req, res) =>
+readJournal.get('/dashboard/summary', async (req, res) =>
   ok(res, await stats(req.owner._id, req.owner.preferences.days)),
 )
-journal.get('/dashboard/recent', async (req, res) => {
+readJournal.get('/dashboard/recent', async (req, res) => {
   const rows = await Items.find({ userId: req.owner._id })
     .sort(req.query.updated === 'true' ? { updatedAt: -1 } : { createdAt: -1 })
     .limit(6)
     .lean()
   ok(res, rows.map(dto))
 })
-journal.get('/dashboard/upcoming', async (req, res) => {
+readJournal.get('/dashboard/upcoming', async (req, res) => {
   const days = z.coerce.number().int().min(0).max(36500).default(36500).parse(req.query.days)
   const rows = await Items.find(upcoming(req.owner._id, days))
     .sort({ targetDate: 1 })

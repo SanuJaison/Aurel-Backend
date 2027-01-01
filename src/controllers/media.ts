@@ -4,8 +4,8 @@ import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import { z } from 'zod'
 import { id } from '@aurel/shared'
-import { Assets, Items, Categories, assetDto } from '../models'
-import { check, ok } from '../middleware/http'
+import { Assets, Items, Categories, Users, assetDto } from '../models'
+import { check, ok, HttpError } from '../middleware/http'
 import { settings } from '../config'
 import { store, incoming, discard, deliver, requireStorage } from '../services/storage'
 
@@ -34,6 +34,11 @@ media.post('/media/upload', limited, canUpload, upload.array('files', 15), async
     const userId = req.owner._id
     for (const f of files) uploaded.push(await store(f, type, userId))
     const docs = await Assets.insertMany(uploaded.map((a) => ({ ...a, userId })))
+    // A long upload may finish after access was revoked.
+    if (!(await Users.exists({ _id: userId, bannedAt: null, deletingAt: null }))) {
+      await Assets.deleteMany({ userId, _id: { $in: docs.map((d) => d._id) } })
+      throw new HttpError(403, 'Account unavailable.')
+    }
     ok(res, docs.map(assetDto), 201)
   } catch (e) {
     await Promise.allSettled(uploaded.map(discard))
