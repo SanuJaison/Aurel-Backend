@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { Request, Response } from 'express'
 import { fileTypeFromFile } from 'file-type'
-import { v2 as cloudinary } from 'cloudinary'
+import { v2 as cloudinary, type UploadApiOptions, type UploadApiResponse } from 'cloudinary'
 import { mediaRoot, settings } from '../config'
 import { HttpError, check } from '../middleware/http'
 import type { Stored } from '../models'
@@ -42,6 +43,24 @@ export function requireStorage(provider: Storage['provider']) {
   const ready = provider === 'local' ? settings.localStorageReady : settings.cloudinaryReady
   check(ready, 503, 'Media storage is unavailable. Contact the administrator.')
 }
+function uploadVideo(path: string, options: UploadApiOptions) {
+  // A single multipart request can exceed the provider limit even for a valid 100 MiB file.
+  return new Promise<UploadApiResponse>((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_chunked_stream(
+      { ...options, chunk_size: 8 * 1024 * 1024, timeout: 100_000 },
+      (error, result) => {
+        if (error || !result?.public_id) {
+          reject(new HttpError(502, 'Video upload failed. Please try again.'))
+          stream.destroy()
+          return
+        }
+        resolve(result)
+      },
+    )
+    // The stream finishes before Cloudinary acknowledges the final chunk.
+    pipeline(createReadStream(path, { highWaterMark: 1024 * 1024 }), stream).catch(reject)
+  })
+}
 export async function store(file: Express.Multer.File, type: string, userId: string): Promise<Storage> {
   const format = (await fileTypeFromFile(file.path).catch(() => undefined))?.ext
   check(
@@ -65,12 +84,15 @@ export async function store(file: Express.Multer.File, type: string, userId: str
   if (provider === 'cloudinary') {
     // Cloudinary raw IDs include their extension. Image and video IDs exclude it.
     const suffix = resource === 'raw' ? '.' + format : ''
-    const r = await cloudinary.uploader.upload(file.path, {
+    const options: UploadApiOptions = {
       public_id: 'aurel/' + userId + '/' + key + suffix,
       resource_type: resource,
       type: 'authenticated',
       overwrite: false,
-    })
+    }
+    const r = kind === 'video' && file.size > 20 * 1024 * 1024
+      ? await uploadVideo(file.path, options)
+      : await cloudinary.uploader.upload(file.path, options)
     key = r.public_id
   } else await rename(file.path, resolve(mediaRoot, key))
   const name = file.originalname.replace(/[\u0000-\u001f/\\]/g, '_').slice(0, 250) || key
