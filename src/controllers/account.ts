@@ -139,11 +139,14 @@ session.post('/auth/lock', async (req, res) => {
     )
   res.sendStatus(204)
 })
-// A reload ticket only works once, with the same signed cookie. Redeeming
+// A reload ticket only works once, with the same authenticated session. Redeeming
 // it replaces both secrets without extending the session deadline.
 session.post('/auth/resume', async (req, res) => {
   const { ticket } = z.strictObject({ ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).parse(req.body)
-  check(req.owner.lockHash && req.get('X-Aurel') === 'web', 403, 'Unlock your space again.')
+  const eligible =
+    req.get('X-Aurel') === 'web' ||
+    (req.get('X-Aurel') === 'mobile' && req.get('authorization')?.startsWith('Bearer '))
+  check(req.owner.lockHash && eligible, 403, 'Unlock your space again.')
   const grant = newGrant()
   const reload = newGrant()
   const current = {

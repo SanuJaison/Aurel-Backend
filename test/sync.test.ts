@@ -26,11 +26,21 @@ test(
     const snapshot = async () => (await a.get('/api/sync/snapshot').expect(200)).body.data
     const apply = (body: object) => a.post('/api/sync/apply').send(body)
     await a.get('/api/health').expect('X-Aurel-Sync', '1').expect(200)
+    const resume = (ticket: string) => a.post('/api/auth/resume').send({ ticket }).expect(200)
+    const refreshed = (await resume(lock.body.data.reload)).body.data
+    assert(refreshed.grant)
+    assert.equal((await resume(lock.body.data.reload)).body.data.user.locked, true)
+    await a.get('/api/sync/snapshot').expect(423)
+    a.set('X-Aurel-Unlock', refreshed.grant)
+    await snapshot()
     await a.post('/api/auth/lock').expect(204)
+    assert.equal((await resume(refreshed.reload)).body.data.user.locked, true)
     for (let i = 0; i < 2; i++) await a.post('/api/auth/unlock').send({ secret: '000000' }).expect(403)
     await a.get('/api/sync/snapshot').expect(423)
     const again = (await a.post('/api/auth/unlock').send({ secret: '782304' }).expect(200)).body.data
-    a.set('X-Aurel-Unlock', again.grant)
+    const unlocked = (await resume(again.reload)).body.data
+    assert(unlocked.grant)
+    a.set('X-Aurel-Unlock', unlocked.grant)
     const initial = await snapshot()
     assert.equal(initial.categories.length, 11)
     assert.equal(initial.items.length, 0)

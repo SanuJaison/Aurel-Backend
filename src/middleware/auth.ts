@@ -73,7 +73,7 @@ export async function issue(
 ) {
   check(!user.bannedAt && !user.deletingAt, 403, 'This account is suspended.')
   const grant = unlocked && user.lockHash ? newGrant() : undefined
-  const reload = grant && req.get('X-Aurel') === 'web' ? newGrant() : undefined
+  const reload = grant ? newGrant() : undefined
   const device = deviceOf(req)
   await Users.updateOne({ _id: user._id }, { $set: { lastDevice: device } })
   const s = await Sessions.create({
