@@ -22,6 +22,7 @@ import { check, ok, HttpError } from '../middleware/http'
 import { digest } from '../middleware/auth'
 import { deliver } from '../services/storage'
 import { readJournal } from './journal'
+import { inbox } from './inbox'
 import { moderate } from '../services/moderation'
 
 const ttl = 30 * 60 * 1000
@@ -244,6 +245,7 @@ admin.use((_req, res, next) => {
   check(res.locals.session.verified, 423, 'Complete your app lock first.')
   next()
 })
+admin.use('/inbox', inbox('admin', audit))
 admin.post('/lock', async (_req, res) => {
   const current = res.locals.session
   await consumeSession(current)

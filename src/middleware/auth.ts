@@ -69,6 +69,7 @@ export async function issue(
 ) {
   check(!user.bannedAt && !user.deletingAt, 403, 'This account is suspended.')
   const grant = unlocked && user.lockHash ? newGrant() : undefined
+  const reload = grant && req.get('X-Aurel') === 'web' ? newGrant() : undefined
   const device = deviceOf(req)
   await Users.updateOne({ _id: user._id }, { $set: { lastDevice: device } })
   const s = await Sessions.create({
@@ -76,6 +77,7 @@ export async function issue(
     userId: user._id,
     version: user.version,
     grantHash: grant ? digest(grant) : undefined,
+    reloadHash: reload ? digest(reload) : undefined,
     expires: new Date(Date.now() + duration * 1000),
   })
   const token = jwt.sign({ sid: s._id }, settings.JWT_SECRET, {
@@ -91,6 +93,7 @@ export async function issue(
     {
       user: grant ? publicUser(user) : lockedState(user),
       grant,
+      reload,
       recoveryCode: code,
       token: mobile ? token : undefined,
     },

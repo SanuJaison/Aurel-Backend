@@ -29,6 +29,7 @@ test(
       client.set('X-Aurel-Unlock', r.body.data.grant)
       return {
         client,
+        reload: r.body.data.reload,
         id: r.body.data.user.id as string,
         login: { email: credentials.email, password: credentials.password },
         secret,
@@ -126,6 +127,8 @@ test(
     assert(Date.parse(pending.body.data.expires) <= Date.now() + 300000)
     await admin.get('/api/admin/users').expect(423)
     await admin.get(files[0].url).expect(423)
+    await admin.get('/api/admin/inbox').expect(423)
+    await admin.post('/api/admin/inbox/notifications').send({}).expect(423)
     await admin.post('/api/admin/security/password').send({}).expect(423)
     const pin = '191427'
     const unlocked = await admin
@@ -172,6 +175,86 @@ test(
     )
     await admin.post('/api/admin/unlock').send({ secret: pattern }).expect(200)
     await admin.get('/api/admin/users').expect(200)
+    const inbox = '/api/inbox'
+    const desk = '/api/admin/inbox'
+    const { Conversations } = await import('../src/models/conversation')
+    const resumed = (await b.client.post('/api/auth/resume').send({ ticket: b.reload }).expect(200)).body
+      .data
+    assert(resumed.grant && resumed.reload !== b.reload)
+    await b.client.get(inbox).expect(423)
+    b.client.set('X-Aurel-Unlock', resumed.grant)
+    const replay = (await b.client.post('/api/auth/resume').send({ ticket: b.reload }).expect(200)).body
+      .data
+    assert(replay.user.locked && !replay.grant)
+    await b.client.post(inbox).send({ kind: 'notification', subject: 'Fake', body: 'hello' }).expect(400)
+    const feedback = (
+      await b.client
+        .post(inbox)
+        .send({ kind: 'feedback', subject: 'Wishlist', body: 'More covers' })
+        .expect(201)
+    ).body.data.id
+    await a.client.post('/api/auth/login').send(a.login).expect(200)
+    const again = await a.client.post('/api/auth/unlock').send({ secret: a.secret }).expect(200)
+    a.client.set('X-Aurel-Unlock', again.body.data.grant)
+    await a.client.get(inbox + '/' + feedback).expect(404)
+    await a.client
+      .post(inbox + '/' + feedback + '/replies')
+      .send({ body: 'Hi' })
+      .expect(404)
+    assert.equal((await admin.get(desk + '/unread')).body.data.unread, 1)
+    assert.equal((await admin.get(desk + '?filter=feedback')).body.data.rows[0].email, b.login.email)
+    await admin
+      .post(desk + '/' + feedback + '/read')
+      .send({ count: 1 })
+      .expect(204)
+    await admin
+      .post(desk + '/' + feedback + '/replies')
+      .send({ body: 'Thanks' })
+      .expect(201)
+    await b.client
+      .post(inbox + '/' + feedback + '/read')
+      .send({ count: 1 })
+      .expect(204)
+    assert.equal((await b.client.get(inbox + '/unread')).body.data.unread, 1)
+    await b.client
+      .post(inbox + '/' + feedback + '/read')
+      .send({ count: 2 })
+      .expect(204)
+    assert.equal((await b.client.get(inbox + '/unread')).body.data.unread, 0)
+    const notice = {
+      batch: randomUUID(),
+      recipients: [b.id],
+      allowReplies: false,
+      subject: 'Update',
+      body: 'No reply',
+    }
+    await admin
+      .post(desk + '/notifications')
+      .send(notice)
+      .expect(201)
+    await admin
+      .post(desk + '/notifications')
+      .send(notice)
+      .expect(201)
+    const announcements = (await b.client.get(inbox + '?filter=notification')).body.data
+    assert.equal(announcements.total, 1)
+    assert.equal((await a.client.get(inbox)).body.data.total, 0)
+    const key = announcements.rows[0].id
+    await b.client
+      .post(inbox + '/' + key + '/replies')
+      .send({ body: 'test' })
+      .expect(403)
+    await admin
+      .post(desk + '/notifications')
+      .send({ ...notice, recipients: 'all', batch: randomUUID(), allowReplies: true })
+      .expect(201)
+    const sent = (await a.client.get(inbox)).body.data.rows[0]
+    await a.client
+      .post(inbox + '/' + sent.id + '/replies')
+      .send({ body: 'My reply' })
+      .expect(201)
+    await b.client.get(inbox + '/' + sent.id).expect(404)
+    assert.equal(await Conversations.countDocuments({ userId: seeded.id }), 0)
     const target = path + '/moderate'
     const action = (action: string, email = b.login.email) => admin.post(target).send({ action, email })
     await b.client
@@ -255,6 +338,8 @@ test(
       assert.equal(await collection.countDocuments({ userId: b.id }), 0)
     assert(await Users.exists({ _id: a.id }))
     assert(await Categories.exists({ userId: a.id }))
+    assert.equal(await Conversations.countDocuments({ userId: b.id }), 0)
+    assert.equal(await Conversations.countDocuments({ userId: a.id }), 1)
     const history = (await admin.get('/api/admin/activity')).body.data.rows
     assert(history.some((l: { action: string }) => l.action === 'Deleted account'))
     assert(!JSON.stringify(history).includes(b.login.email))

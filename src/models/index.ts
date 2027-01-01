@@ -97,6 +97,7 @@ const session = new Schema(
     lastSeenAt: Date,
     version: Number,
     grantHash: String,
+    reloadHash: String,
   },
   opts,
 )

@@ -1,3 +1,4 @@
+import { Conversations } from '../models/conversation'
 import { Assets, Users, Items, Categories, Sessions } from '../models'
 import { discard } from './storage'
 import { check, HttpError } from '../middleware/http'
@@ -59,7 +60,12 @@ export async function moderate(
       )
       if (results.some((r) => r.status === 'rejected')) throw Error('Storage unavailable')
     }
-    await Promise.all([Items.deleteMany(owner), Categories.deleteMany(owner), Sessions.deleteMany(owner)])
+    await Promise.all([
+      Conversations.deleteMany(owner),
+      Items.deleteMany(owner),
+      Categories.deleteMany(owner),
+      Sessions.deleteMany(owner),
+    ])
     const deleted = await Users.deleteOne({ ...where, version: locked.version })
     check(deleted.deletedCount, 409, 'Account changed during cleanup.')
   } catch {

@@ -12,6 +12,7 @@ import {
 } from '@aurel/shared'
 import { z } from 'zod'
 import { Users, Categories, Assets, Items, Sessions, publicUser, dto, assetDto } from '../models'
+import { Conversations } from '../models/conversation'
 import { check, ok } from '../middleware/http'
 import { clear, deviceOf, issue, lockedState, digest, newGrant } from '../middleware/auth'
 import { current, renew, login, recovery, profile } from '../validators'
@@ -130,9 +131,30 @@ session.post('/auth/lock', async (req, res) => {
   if (grant)
     await Sessions.updateOne(
       { _id: req.sessionId, userId: req.owner._id, grantHash: digest(grant) },
-      { $unset: { grantHash: 1 } },
+      { $unset: { grantHash: 1, reloadHash: 1 } },
     )
   res.sendStatus(204)
+})
+// A reload ticket only works once, with the same signed cookie. Redeeming
+// it replaces both secrets without extending the session deadline.
+session.post('/auth/resume', async (req, res) => {
+  const { ticket } = z.strictObject({ ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).parse(req.body)
+  check(req.owner.lockHash && req.get('X-Aurel') === 'web', 403, 'Unlock your space again.')
+  const grant = newGrant()
+  const reload = newGrant()
+  const result = await Sessions.updateOne(
+    {
+      _id: req.sessionId,
+      userId: req.owner._id,
+      version: req.owner.version,
+      expires: { $gt: new Date() },
+      grantHash: { $exists: true },
+      reloadHash: digest(ticket),
+    },
+    { $set: { grantHash: digest(grant), reloadHash: digest(reload) } },
+  )
+  if (!result.matchedCount) return ok(res, { user: lockedState(req.owner) })
+  ok(res, { user: publicUser(req.owner), grant, reload })
 })
 session.post('/auth/unlock', attempts, async (req, res) => {
   const { secret } = z.strictObject({ secret: lockInput }).parse(req.body)
@@ -140,14 +162,15 @@ session.post('/auth/unlock', attempts, async (req, res) => {
   check(await bcrypt.compare(secret, req.owner.lockHash), 403, 'Incorrect app lock. Try again.')
   await attempts.resetKey(req.owner._id)
   const grant = newGrant()
+  const reload = newGrant()
   const device = deviceOf(req)
   const result = await Sessions.updateOne(
     { _id: req.sessionId, userId: req.owner._id, version: req.owner.version },
-    { $set: { grantHash: digest(grant), device } },
+    { $set: { grantHash: digest(grant), reloadHash: digest(reload), device } },
   )
   check(result.matchedCount, 401, 'Sign in again to continue.')
   await Users.updateOne({ _id: req.owner._id }, { $set: { lastDevice: device } })
-  ok(res, { user: publicUser(req.owner), grant })
+  ok(res, { user: publicUser(req.owner), grant, reload })
 })
 session.put('/auth/lock', attempts, async (req, res) => {
   const { method, secret } = lockSetup.parse(req.body)
@@ -247,13 +270,17 @@ account.put(['/auth/password', '/auth/code'], limited, async (req, res) => {
 })
 account.get('/account/export', async (req, res) => {
   const owner = { userId: req.owner._id }
-  const [categories, items, media] = await Promise.all([
+  const [categories, items, media, conversations] = await Promise.all([
     Categories.find(owner).lean(),
     Items.find(owner).lean(),
     Assets.find(owner).lean(),
+    Conversations.find(owner)
+      .select('kind subject messages allowReplies createdAt updatedAt -_id')
+      .lean(),
   ])
   ok(res, {
     format: 1,
+    conversations,
     exportedAt: new Date(),
     user: publicUser(req.owner),
     categories: categories.map(dto),

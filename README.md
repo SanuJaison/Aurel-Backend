@@ -2,6 +2,12 @@
 
 Run `npm run dev` in this folder for Nodemon and TypeScript. Start the [frontend](https://github.com/SanuJaison/Aurel) separately. Use Node 22.18 or later and `npm ci` on a fresh checkout.
 
+## Messages and session refresh
+
+User inbox routes require an unlocked session. Administrator inbox routes require the completed admin lock. Each recipient has a separate conversation. One-way announcements reject replies on the server. Deleting a user removes that user's conversations. The two browser apps poll their own unread counts while active.
+
+A web unlock issues a separate single-use refresh ticket. Redeeming a ticket requires the same active cookie and rotates both the ticket and the private access grant. A manual lock revokes them. Refresh does not extend the session.
+
 ## Optional admin site
 
 The separate admin build uses its own same-origin `/api/admin` proxy. To provision the dedicated administrator, configure the backend's `MONGODB_URI` and run `npm run seed:admin` once in a private terminal. It creates `admin@aurel.com` with a random temporary password, stores a bcrypt hash and prints the password once. It never overwrites an existing account. Do not run this command during builds or log the output.

@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 import { resolve } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { root, settings } from './index'
+import { Conversations } from '../models/conversation'
 import { Users, Items, Categories, Assets, Sessions } from '../models'
 import { prepareStorage } from '../services/storage'
 let stopLocal: (() => Promise<unknown>) | undefined
@@ -22,6 +23,7 @@ export async function connect() {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 12000 })
   await Promise.all([
     Users.init(),
+    Conversations.init(),
     Sessions.init(),
     Categories.init(),
     Items.init(),

@@ -100,7 +100,7 @@ try {
   await click('Save category')
   await loc('dialog').waitFor({ state: 'hidden' })
   await page.reload()
-  await lock.unlock()
+  await button('Lock now').waitFor()
   await loc('.category-photo > img[src$="forest.webp"]').first().waitFor()
   await loc('.catbody').filter({ hasText: 'Movies to Watch' }).click()
   await click('Add item')
@@ -124,6 +124,18 @@ try {
   await page.waitForFunction(() => document.querySelector('.library-grid img')?.naturalWidth === 192)
   await click('Settings')
   await button('Install Aurel').waitFor()
+  for (const [action, subject, submit] of [
+    ['Give feedback', 'More travel covers', 'Send feedback'],
+    ['Report a problem', 'Calendar on mobile', 'Send report'],
+  ]) {
+    await click(action)
+    await loc('.mailbox input').fill(subject)
+    await loc('.mailbox textarea').fill('Here is an example from my workspace.')
+    await click(submit)
+    await loc('.mail-history .mine').waitFor()
+    await loc('dialog[aria-label="Conversation"] button[aria-label="Close"]').click()
+  }
+  const memberPage = page
   await ctx.grantPermissions(['geolocation'], { origin: site })
   await ctx.setGeolocation({ latitude: 13.123, longitude: 72.349 })
   await click('Share approximate location')
@@ -168,6 +180,7 @@ try {
     await loc('[name=password]').fill(user.password)
     await checkVisibility('password', 'password')
     await snap('admin-login')
+    assert.match(await loc('.access form').evaluate((el) => getComputedStyle(el).backdropFilter), /blur\(/)
     assert.equal(await loc('[name=secret]').count(), 0)
     await click('Sign in')
     await button('PIN').waitFor()
@@ -199,6 +212,16 @@ try {
     await checkVisibility('confirmPassword', 'confirm new password')
     await click('Change password')
     await page.getByText(/Password changed/).waitFor()
+    await click('App lock')
+    await page.setViewportSize({ width: 1320, height: 900 })
+    await snap('admin-pattern-settings')
+    assert.match(await loc('.security').evaluate((el) => getComputedStyle(el).backdropFilter), /blur\(/)
+    const panels = await loc('.security .dots').evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect().top),
+    )
+    assert.equal(panels.length, 2)
+    assert(Math.abs(panels[0] - panels[1]) < 2, 'Current and new patterns must align')
+    await page.setViewportSize({ width: 375, height: 820 })
     await click('PIN')
     await pattern()
     await loc('[name=secret]').fill('238651')
@@ -208,9 +231,8 @@ try {
     await click('Save app lock')
     await page.getByText(/App lock changed/).waitFor()
     await page.reload()
-    await loc('[name=secret]').fill('238651')
-    await checkVisibility('secret', 'PIN')
-    await click('Unlock')
+    await button('Lock now').waitFor()
+    assert.equal(await loc('.access').count(), 0)
     await click('Open menu')
     await click('Overview')
     await loc('.person').first().waitFor()
@@ -224,6 +246,7 @@ try {
     await click('Unlock')
     await click('Lock now')
     await loc('[name=secret]').fill('238651')
+    await checkVisibility('secret', 'PIN')
     await click('Unlock')
     await click('Open menu')
     await click('Sign out')
@@ -259,13 +282,15 @@ try {
     await loc('.report').filter({ hasText: 'Screen' }).waitFor()
     await loc('.usage').filter({ hasText: 'Storage used' }).waitFor()
     await snap('console-users-light')
+    assert.match(await loc('.records').evaluate((el) => getComputedStyle(el).backdropFilter), /blur\(/)
     // Reproduce a member who has not opened the app since reporting was introduced.
     const usersRoute = '**/api/admin/users?*'
     await page.route(usersRoute, async (route) => {
       const response = await route.fetch()
       const json = await response.json()
       for (const row of json.data.rows) {
-        for (const field of ['lastDevice', 'lastSeenAt', 'networkLocation', 'sharedLocation']) delete row[field]
+        for (const field of ['lastDevice', 'lastSeenAt', 'networkLocation', 'sharedLocation'])
+          delete row[field]
         row.online = false
       }
       await route.fulfill({ response, json })
@@ -343,7 +368,66 @@ try {
     await snap('console-activity-mobile')
     await checkWidth(1320)
     await snap('console-activity')
+    await click('Inbox')
+    const letter = (subject) => loc('.letter').filter({ hasText: subject }).first()
+    await letter('Calendar on mobile').waitFor()
+    await snap('admin-inbox')
+    await letter('More travel covers').click()
+    await loc('.conversation textarea').fill('Thanks for the suggestion!')
+    await click('Send reply')
+    await loc('.parcel.admin').waitFor()
+    await click('Back to inbox')
+    for (const allow of [false, true]) {
+      await click('New notification')
+      await loc('.people-list button').filter({ hasText: email }).first().click()
+      await loc('.composer input[maxlength="120"]').fill(allow ? 'Share your ideas' : 'Scheduled update')
+      await loc('.composer textarea').fill('We have a new release on the way.')
+      if (allow) await page.getByRole('switch', { name: 'Allow replies' }).click()
+      await snap(allow ? 'admin-send-replies' : 'admin-send-notification')
+      await click('Review notification')
+      await click('Send notification')
+      await page.getByText('Notification sent to 1 user.').waitFor()
+      await letter(allow ? 'Share your ideas' : 'Scheduled update').waitFor()
+    }
+    const consolePage = page
+    page = memberPage
+    await page.bringToFront()
+    await page.reload()
+    await loc('.layout, input[autocomplete="one-time-code"], .lock-form, input[type="password"]')
+      .first()
+      .waitFor()
+    if (!(await loc('.layout').count())) await lock.unlock()
+    await click('Notifications')
+    const mail = (subject) => loc('.mail-row').filter({ hasText: subject }).first()
+    await mail('More travel covers').waitFor()
+    await snap('member-inbox')
+    await loc('.mailbox').getByRole('button', { name: 'Give feedback' }).click()
+    await loc('dialog[aria-label="Give feedback"] input').waitFor()
+    await click('Inbox')
+    await mail('More travel covers').click()
+    await page.getByText('Thanks for the suggestion!').waitFor()
+    await click('Inbox')
+    await mail('Scheduled update').click()
+    await page.getByText('Replies are turned off for this notification.').waitFor()
+    assert.equal(await loc('.mailbox textarea').count(), 0)
+    await click('Inbox')
+    await mail('Share your ideas').click()
+    await loc('.mailbox textarea').fill('Please include more photos.')
+    await click('Send reply')
+    await loc('.mail-history .mine').waitFor()
+    await page.setViewportSize({ width: 375, height: 820 })
+    await snap('member-reply')
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    page = consolePage
+    await page.bringToFront()
+    await click('Refresh')
+    await letter('Please include more photos.').click()
+    await page.getByText('Please include more photos.').waitFor()
     await checkWidth(375)
+    await snap('admin-thread-mobile')
+    console.log(
+      'User feedback, problem reports, notification reply permissions and inbox delivery passed',
+    )
     await click('Open menu')
     await click('Users')
     await click('Ban')

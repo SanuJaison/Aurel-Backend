@@ -139,7 +139,7 @@ try {
     })
   }
   await page.reload()
-  await lock.unlock()
+  await role('Lock now').waitFor()
   await loc('article').first().waitFor()
   await snap('populated')
   const pos = async () =>
@@ -198,7 +198,7 @@ try {
   await snap('gallery')
   console.log('Gallery upload and customizations')
   await page.reload()
-  await lock.unlock()
+  await role('Lock now').waitFor()
   await loc('.library-grid button').first().waitFor()
   await page.waitForFunction(() => document.querySelector('.library-grid img')?.naturalWidth > 0)
   assert.equal((await fromPage('auth/me')).preferences.labels.greeting, 'Hello')

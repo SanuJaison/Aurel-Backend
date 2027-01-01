@@ -9,7 +9,7 @@ export function lockChecks(page) {
     const path = new URL(response.url()).pathname
     if (
       response.ok() &&
-      ['/api/auth/lock', '/api/auth/unlock', '/api/auth/password'].includes(path) &&
+      ['/api/auth/lock', '/api/auth/unlock', '/api/auth/password', '/api/auth/resume'].includes(path) &&
       response.status() === 200
     )
       grant = response.json().then((result) => result.data.grant)

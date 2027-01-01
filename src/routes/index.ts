@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { entry, account, session } from '../controllers/account'
+import { inbox } from '../controllers/inbox'
 import { presence } from '../controllers/presence'
 import { media } from '../controllers/media'
 import { journal } from '../controllers/journal'
@@ -9,4 +10,5 @@ api.use(entry)
 api.use(authenticate)
 api.use(session)
 api.use(requireUnlock)
+api.use('/inbox', inbox('user'))
 api.use(account, presence, journal, media)
