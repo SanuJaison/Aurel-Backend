@@ -45,6 +45,14 @@ presence.post('/account/presence', async (req, res) => {
   )
   check(result.matchedCount, 401, 'Sign in again.')
   const owner = { _id: userId, version: req.owner.version, bannedAt: null, deletingAt: null }
+  // Older sessions can predate device reporting. Fill in a missing basic
+  // sign-in label without overwriting details from a concurrent device report.
+  if (!details && !req.owner.lastDevice)
+    await Users.updateOne(
+      { ...owner, lastDevice: null },
+      { $set: { lastDevice: deviceOf(req) } },
+      { timestamps: false },
+    )
   await Users.updateOne(owner, { $set: { lastSeenAt: now } }, { timestamps: false })
   if (details)
     await Users.updateOne(

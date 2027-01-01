@@ -12,9 +12,20 @@ const { app, stop } = await fixture()
 const { settings } = await import('../src/config/index.ts')
 const { seedAdmin, adminEmail } = await import('../src/services/seed-admin.ts')
 const servers = []
+let releaseEstimate
+const slowEstimate = new Promise((resolve) => {
+  releaseEstimate = resolve
+})
+const { Users } = await import('../src/models/index.ts')
 async function serve(name) {
   const dir = resolve('../' + name + '/dist')
   const host = express()
+  if (name === 'frontend') {
+    host.get('/api/network', async (_req, res) => {
+      await slowEstimate
+      res.json({ city: 'Example City', region: 'KL', country: 'IN' })
+    })
+  }
   host.use(express.static(dir))
   host.use((req, res, next) =>
     req.path.startsWith('/api/') ? app(req, res, next) : res.sendFile(resolve(dir, 'index.html')),
@@ -70,6 +81,17 @@ try {
   await click('Create account')
   await click('I saved my code')
   await lock.setup()
+  for (
+    let i = 0;
+    i < 50 && !(await Users.exists({ email, 'lastDevice.display': { $exists: true } }));
+    i++
+  )
+    await page.waitForTimeout(100)
+  assert(
+    await Users.exists({ email, 'lastDevice.display': { $exists: true } }),
+    'Device reporting waited for the network',
+  )
+  releaseEstimate()
   await click('Categories')
   await page.waitForFunction(() => document.querySelectorAll('.category-photo > img').length === 11)
   await snap('categories-new')
@@ -213,16 +235,54 @@ try {
     await page.setViewportSize({ width: 1320, height: 888 })
     await loc('.person').first().waitFor()
     await snap('console-overview')
-    await click('Appearance')
-    await click('Daylight')
-    await snap('console-themes')
+    assert.equal(await button('Appearance').count(), 0)
+    await click('Switch to light mode')
+    await loc('html[data-admin="light"]').waitFor()
     await click('Users')
     await loc('.person').first().waitFor()
+    const checkWidth = async (width) => {
+      await page.setViewportSize({ width, height: 888 })
+      await page.waitForTimeout(280)
+      assert(
+        await page.evaluate(() => {
+          const elements = document.querySelectorAll('.user-row, .report, .records, .activity-feed')
+          return (
+            document.documentElement.scrollWidth <= innerWidth &&
+            [...elements].every((el) => el.scrollWidth <= el.clientWidth + 1)
+          )
+        }),
+        'Dashboard overflow at ' + width,
+      )
+    }
+    await loc('.location').filter({ hasText: 'Example City, KL, India' }).waitFor()
+    await loc('.device-toggle').filter({ hasText: 'Chrome' }).waitFor()
+    await loc('.report').filter({ hasText: 'Screen' }).waitFor()
+    await loc('.usage').filter({ hasText: 'Storage used' }).waitFor()
     await snap('console-users-light')
-    await click('Appearance')
-    await click('Midnight')
-    await click('Users')
-    await loc('.person').first().waitFor()
+    // Reproduce a member who has not opened the app since reporting was introduced.
+    const usersRoute = '**/api/admin/users?*'
+    await page.route(usersRoute, async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      for (const row of json.data.rows) {
+        for (const field of ['lastDevice', 'lastSeenAt', 'networkLocation', 'sharedLocation']) delete row[field]
+        row.online = false
+      }
+      await route.fulfill({ response, json })
+    })
+    await click('Refresh')
+    await loc('.report').filter({ hasText: 'Awaiting first report' }).waitFor()
+    assert.doesNotMatch(await loc('.report').innerText(), /Example City|Chrome/)
+    await snap('console-unreported')
+    await page.unroute(usersRoute)
+    await click('Refresh')
+    await loc('.report').filter({ hasText: 'Example City' }).waitFor()
+    await click('Hide device and location for Ari Fields')
+    assert.equal(await loc('.report').count(), 0)
+    await click('Show device and location for Ari Fields')
+    await click('Switch to dark mode')
+    await loc('html[data-admin="dark"]').waitFor()
+    for (const width of [320, 555, 768, 860, 992, 1081, 1151, 1320]) await checkWidth(width)
     await snap('console-users')
     await click('Ban')
     await click('Cancel')
@@ -259,6 +319,7 @@ try {
     await page.getByText('2032-02-29').waitFor()
     await click('Media 1')
     await page.waitForFunction(() => document.querySelector('.asset img')?.naturalWidth === 192)
+    assert.doesNotMatch(await loc('.asset').first().innerText(), /[0-9a-f]{24}/i)
     await snap('admin-files')
     await page.setViewportSize({ width: 375, height: 820 })
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -273,8 +334,16 @@ try {
     })
     await snap('console-mobile')
     await click('Open menu')
-    await click('Access log')
-    await page.getByText('Opened file').first().waitFor()
+    await click('Admin activity')
+    const opened = loc('.activity-feed article').filter({ hasText: 'Opened a file' }).first()
+    await opened.waitFor()
+    assert.match(await opened.innerText(), /Ari Fields/)
+    assert.match(await opened.innerText(), /192\.png/)
+    assert.doesNotMatch(await loc('.activity-feed').innerText(), /[0-9a-f]{24}/i)
+    await snap('console-activity-mobile')
+    await checkWidth(1320)
+    await snap('console-activity')
+    await checkWidth(375)
     await click('Open menu')
     await click('Users')
     await click('Ban')

@@ -95,11 +95,13 @@ test(
     await admin.get(files[0].url).set('Range', 'bytes=0-9').expect(206)
     await b.client.put('/api/account/location').send({ location: null }).expect(200)
     assert(!(await admin.get(path)).body.data.sharedLocation)
-    assert(
-      (await admin.get('/api/admin/activity').expect(200)).body.data.rows.some(
-        (e: { target: string }) => e.target === b.id,
-      ),
-    )
+    const events = (await admin.get('/api/admin/activity').expect(200)).body.data.rows
+    const viewed = events.find((e: { asset: string }) => e.asset === file.id)
+    assert.equal(viewed.target, b.id)
+    assert.equal(viewed.userEmail, b.login.email)
+    assert.equal(viewed.userName, profile.name)
+    assert.equal(viewed.fileName, 'dot.png')
+    assert.doesNotMatch(JSON.stringify(events), /passwordHash|recoveryHash|lockHash|grantHash/)
     await admin.post('/api/admin/logout').send({}).expect(204)
     await admin.get(path).expect(401)
     await admin.post('/api/admin/login').send(a.login).expect(200)
@@ -182,12 +184,18 @@ test(
     const list = (await admin.get('/api/admin/users?status=online').expect(200)).body.data
     assert.equal(list.online, 1)
     assert.equal(list.rows[0].networkLocation.city, 'Example')
+    assert.equal(list.rows[0].usage.uploads, 1)
+    assert.equal(list.rows[0].usage.bytes, image.length)
     assert.equal(list.rows[0].lastDevice.zone, 'Asia/Kolkata')
     assert.equal((await admin.get('/api/admin/overview').expect(200)).body.data.trend.length, 14)
     await b.client
       .put('/api/account/sharing')
       .send({ shareNetwork: false, shareDevice: false })
       .expect(200)
+    const redactedList = (await admin.get('/api/admin/users?q=member').expect(200)).body.data.rows[0]
+    assert.equal(redactedList.shareDevice, false)
+    assert.equal(redactedList.shareNetwork, false)
+    assert(!redactedList.networkLocation && !redactedList.lastDevice.zone)
     const redacted = (await admin.get(path)).body.data
     assert(!redacted.networkLocation && !redacted.lastDevice.zone && !redacted.devices[0].device.zone)
     const space = path + '/space'
@@ -247,10 +255,9 @@ test(
       assert.equal(await collection.countDocuments({ userId: b.id }), 0)
     assert(await Users.exists({ _id: a.id }))
     assert(await Categories.exists({ userId: a.id }))
-    assert(
-      (await admin.get('/api/admin/activity')).body.data.rows.some(
-        (l: { action: string }) => l.action === 'Deleted account',
-      ),
-    )
+    const history = (await admin.get('/api/admin/activity')).body.data.rows
+    assert(history.some((l: { action: string }) => l.action === 'Deleted account'))
+    assert(!JSON.stringify(history).includes(b.login.email))
+    assert(!JSON.stringify(history).includes('dot.png'))
   },
 )

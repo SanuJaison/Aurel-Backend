@@ -65,7 +65,7 @@ const pageQuery = z.object({
 })
 const limit = 24
 const fields =
-  '_id name email createdAt updatedAt lastDevice lastSeenAt sharedLocation networkLocation bannedAt deletingAt'
+  '_id name email createdAt updatedAt lastDevice lastSeenAt shareDevice shareNetwork sharedLocation networkLocation bannedAt deletingAt'
 const dummy = bcrypt.hashSync(randomBytes(32).toString('hex'), 12)
 export const admin = Router()
 
@@ -403,10 +403,37 @@ admin.get('/users', async (req, res) => {
     Users.countDocuments({ ...members, _id: { $in: active }, bannedAt: null }),
     Users.countDocuments({ ...members, bannedAt: { $ne: null } }),
   ])
-  await audit('Viewed directory')
+  const pageUsers = { userId: { $in: rows.map((u) => u._id) } }
+  const [journal, uploads] = await Promise.all([
+    Items.aggregate([
+      { $match: pageUsers },
+      {
+        $group: {
+          _id: '$userId',
+          count: { $sum: 1 },
+          completed: { $sum: { $cond: [{ $eq: ['$status', 'Completed'] }, 1, 0] } },
+        },
+      },
+    ]),
+    Assets.aggregate([
+      { $match: pageUsers },
+      { $group: { _id: '$userId', count: { $sum: 1 }, bytes: { $sum: '$size' } } },
+    ]),
+    audit('Viewed directory'),
+  ])
   const ids = new Set(active)
   ok(res, {
-    rows: rows.map((u) => ({ ...u, online: !u.bannedAt && ids.has(u._id) })),
+    rows: rows.map((u) => {
+      const list = journal.find((entry) => entry._id === u._id)
+      const files = uploads.find((entry) => entry._id === u._id)
+      const usage = {
+        items: list?.count ?? 0,
+        completed: list?.completed ?? 0,
+        uploads: files?.count ?? 0,
+        bytes: files?.bytes ?? 0,
+      }
+      return { ...u, online: !u.bannedAt && ids.has(u._id), usage }
+    }),
     total,
     limit,
     users,
@@ -481,7 +508,33 @@ admin.get('/activity', async (req, res) => {
       .lean(),
     Access.countDocuments(),
   ])
-  ok(res, { rows, total, limit })
+  // Resolve labels from current records in two bounded queries. Deleted accounts
+  // and files leave audit events, without copies of personal data in the log.
+  const targets = [...new Set(rows.flatMap((row) => (row.target ? [row.target] : [])))]
+  const assets = [...new Set(rows.flatMap((row) => (row.asset ? [row.asset] : [])))]
+  const [people, files] = await Promise.all([
+    targets.length
+      ? Users.find({ _id: { $in: targets } })
+          .select('name email')
+          .lean()
+      : [],
+    assets.length
+      ? Assets.find({ _id: { $in: assets }, userId: { $in: targets } })
+          .select('name userId')
+          .lean()
+      : [],
+  ])
+  const events = rows.map((row) => {
+    const person = people.find((u) => u._id === row.target)
+    const file = files.find((a) => a._id === row.asset && a.userId === row.target)
+    return {
+      ...row,
+      userName: person?.name,
+      userEmail: person?.email,
+      fileName: file?.name,
+    }
+  })
+  ok(res, { rows: events, total, limit })
 })
 admin.use(() => {
   throw new HttpError(404, 'Admin endpoint not found.')
